@@ -40,13 +40,13 @@ jobs:
         run: corepack enable
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-workspace
+        run: pnpm install --frozen-lockfile
 
       - name: Check formatting
-        run: pnpm --ignore-workspace lint
+        run: pnpm lint
 
       - name: Build
-        run: pnpm --ignore-workspace docs:build
+        run: pnpm docs:build
 
       - name: Trigger GitHub Pages deployment
         if: >-
