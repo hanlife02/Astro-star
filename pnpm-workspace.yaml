@@ -1,13 +1,19 @@
 allowBuilds:
-  better-sqlite3: true
   esbuild: true
   sharp: true
+
+auditConfig:
+  # @waline/client >=3.16.4 is not published on npm yet, and UserList is unused.
+  ignoreGhsas:
+    - GHSA-7w94-hxwm-gg99
 
 overrides:
   devalue: ^5.9.1
   esbuild: 0.28.1
   # Security pins (see audit:deps): each entry is the first patched release.
+  css-what: 8.1.0
   fast-uri: 4.2.3
+  fast-xml-parser: 5.12.1
   undici: 8.12.3
   source-map-js: 1.2.2
   smol-toml: 1.9.1
