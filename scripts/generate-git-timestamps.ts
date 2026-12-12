@@ -1,7 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+  type Stats,
+} from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   CONTENT_TIME_ZONE,
   toContentIsoString,
@@ -28,6 +34,16 @@ function collectFiles(dir: string): string[] {
     }
   }
   return results;
+}
+
+export function resolveStatTimestamps(
+  stats: Pick<Stats, "birthtime" | "birthtimeMs" | "mtime">,
+): TimestampEntry {
+  const createdDate = stats.birthtimeMs > 0 ? stats.birthtime : stats.mtime;
+  return {
+    createdAt: toContentIsoString(createdDate),
+    updatedAt: toContentIsoString(stats.mtime),
+  };
 }
 
 function getGitTimestamps(filePath: string): TimestampEntry {
@@ -65,26 +81,32 @@ function getGitTimestamps(filePath: string): TimestampEntry {
 
   try {
     const stats = statSync(filePath);
-    return {
-      createdAt: toContentIsoString(stats.birthtime),
-      updatedAt: toContentIsoString(stats.mtime),
-    };
+    return resolveStatTimestamps(stats);
   } catch {
     return { createdAt: null, updatedAt: null };
   }
 }
 
-const files = collectFiles(CONTENT_DIR);
-const result: Record<string, TimestampEntry> = {};
+export function main() {
+  const files = collectFiles(CONTENT_DIR);
+  const result: Record<string, TimestampEntry> = {};
 
-for (const file of files) {
-  const key = relative(ROOT, file).replace(/\\/g, "/");
-  result[key] = getGitTimestamps(file);
+  for (const file of files) {
+    const key = relative(ROOT, file).replace(/\\/g, "/");
+    result[key] = getGitTimestamps(file);
+  }
+
+  mkdirSync(OUT_DIR, { recursive: true });
+  writeFileSync(OUT_FILE, JSON.stringify(result, null, 2), "utf8");
+
+  console.log(
+    `Generated ${OUT_FILE} with ${Object.keys(result).length} entries.`,
+  );
 }
 
-mkdirSync(OUT_DIR, { recursive: true });
-writeFileSync(OUT_FILE, JSON.stringify(result, null, 2), "utf8");
-
-console.log(
-  `Generated ${OUT_FILE} with ${Object.keys(result).length} entries.`,
-);
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  main();
+}
