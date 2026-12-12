@@ -10,7 +10,10 @@
   import { initHomeShellScrollReveal } from "../../scripts/home-shell-scroll-reveal";
   import { initHomeShellContentPageEntrance } from "../../scripts/home-shell-content-page-entrance";
   import { initHomeShellRouteTransitionLock } from "../../scripts/home-shell-route-transition-lock";
-  import { initHomeShellSearch } from "../../scripts/home-shell-search";
+  import {
+    cleanupHomeShellSearch,
+    initHomeShellSearch,
+  } from "../../scripts/home-shell-search";
   import {
     cleanupHomeShellSiteStats,
     initHomeShellSiteStats,
@@ -73,6 +76,7 @@
   };
 
   const cleanupHomeShellBeforeSwap = () => {
+    runHomeShellCleanup("search", cleanupHomeShellSearch);
     runHomeShellCleanup("page-modules", cleanupHomeShellPageModules);
     runHomeShellCleanup("pageviews", cleanupHomeShellWalinePageviews);
     runHomeShellCleanup("site-stats", cleanupHomeShellSiteStats);
