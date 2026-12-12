@@ -14,6 +14,7 @@ export const site = {
     description:
       "A personal site template for blogs, notes, projects, comments, and friend links.",
     iconSrc: "/site-icon.svg",
+    rssLanguage: "zh-cn",
     startYear: 2026,
     footer: {
       name: "Astro-star",
