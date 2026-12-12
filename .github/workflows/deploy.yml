@@ -135,16 +135,49 @@ jobs:
 
       - name: Deploy runtime env vars
         if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          WALINE_SERVER_URL: ${{ secrets.WALINE_SERVER_URL || secrets.PUBLIC_WALINE_SERVER_URL || vars.WALINE_SERVER_URL || vars.PUBLIC_WALINE_SERVER_URL }}
+          PUBLIC_WALINE_SERVER_URL: ${{ secrets.PUBLIC_WALINE_SERVER_URL || secrets.WALINE_SERVER_URL || vars.PUBLIC_WALINE_SERVER_URL || vars.WALINE_SERVER_URL }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          CODETIME_TOKEN: ${{ secrets.CODETIME_TOKEN }}
         run: |
-          {
-            echo "WALINE_SERVER_URL=${{ secrets.WALINE_SERVER_URL || secrets.PUBLIC_WALINE_SERVER_URL || vars.WALINE_SERVER_URL || vars.PUBLIC_WALINE_SERVER_URL }}"
-            echo "PUBLIC_WALINE_SERVER_URL=${{ secrets.PUBLIC_WALINE_SERVER_URL || secrets.WALINE_SERVER_URL || vars.PUBLIC_WALINE_SERVER_URL || vars.WALINE_SERVER_URL }}"
-            echo "GH_TOKEN=${{ secrets.GH_TOKEN }}"
-            echo "CODETIME_TOKEN=${{ secrets.CODETIME_TOKEN }}"
-          } | \
-            ssh -i ~/.ssh/deploy_key -p ${{ env.SSH_PORT }} \
-              ${{ env.SSH_USER }}@${{ secrets.SSH_HOST }} \
-              "cat > ${{ env.DEPLOY_PATH }}/.env"
+          set -o pipefail
+          node -e '
+            const { parseEnv } = require("node:util");
+            const keys = [
+              "WALINE_SERVER_URL",
+              "PUBLIC_WALINE_SERVER_URL",
+              "GH_TOKEN",
+              "CODETIME_TOKEN",
+            ];
+            const formatValue = (raw = "") => {
+              const value = raw.replace(/\r\n?/g, "\n");
+              if (!value.includes("\x27")) return `\x27${value}\x27`;
+              if (!value.includes("`")) return `\`${value}\``;
+              if (!value.includes("\"") && !value.includes("\\n")) {
+                return `"${value.replace(/\n/g, "\\n")}"`;
+              }
+              throw new Error("Unsupported quote combination in runtime env value");
+            };
+            const content = `${keys.map((key) => `${key}=${formatValue(process.env[key] ?? "")}`).join("\n")}\n`;
+            const parsed = parseEnv(content);
+            for (const key of keys) {
+              const expected = (process.env[key] ?? "").replace(/\r\n?/g, "\n");
+              if (parsed[key] !== expected) {
+                throw new Error(`Failed to serialize ${key} for .env`);
+              }
+            }
+            process.stdout.write(content);
+          ' | ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "
+            set -e
+            umask 077
+            cd $DEPLOY_PATH
+            tmp=\$(mktemp .env.XXXXXX)
+            trap 'rm -f -- \"\$tmp\"' EXIT
+            cat > \"\$tmp\"
+            test -s \"\$tmp\"
+            mv -f -- \"\$tmp\" .env"
 
       - name: Deploy subscription settings
         if: steps.cache.outputs.cache-hit != 'true'
@@ -187,13 +220,13 @@ jobs:
             set -e
             cd ${{ env.DEPLOY_PATH }}
             pm2_bin=\$(command -v pm2)
-            if [ \"\$(node --version)\" != \"v\$(cat .nvmrc)\" ]; then
+            expected_node=\"v\$(tr -d '[:space:]' < .nvmrc | sed 's/^v//')\"
+            if [ \"\$(node --version)\" != \"\$expected_node\" ]; then
               nvm install
             fi
             pnpm_package=\$(node -p 'require(\"./package.json\").packageManager')
             CI=true npm exec --yes --package=\"\$pnpm_package\" -- pnpm install --prod --frozen-lockfile
-            \"\$pm2_bin\" delete ${{ env.PM2_APP_NAME }} 2>/dev/null || true
-            ASTRO_STAR_NODE=\"\$(command -v node)\" PM2_APP_NAME=${{ env.PM2_APP_NAME }} PORT=${{ env.APP_PORT }} \"\$pm2_bin\" start ecosystem.config.cjs
+            ASTRO_STAR_NODE=\"\$(command -v node)\" PM2_APP_NAME=${{ env.PM2_APP_NAME }} PORT=${{ env.APP_PORT }} \"\$pm2_bin\" startOrReload ecosystem.config.cjs --update-env
             curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 --max-time 8 http://localhost:${{ env.APP_PORT }}/api/subscriptions/preferences > /dev/null
             \"\$pm2_bin\" save"
 
