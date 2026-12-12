@@ -1,16 +1,16 @@
 const { readFileSync } = require("node:fs");
 const { resolve } = require("node:path");
+const { parseEnv } = require("node:util");
 
 const envFile = resolve(__dirname, ".env");
-const env = {};
+let env = {};
 try {
-  for (const line of readFileSync(envFile, "utf8").split("\n")) {
-    const idx = line.indexOf("=");
-    if (idx > 0 && !line.startsWith("#")) {
-      env[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
-    }
+  env = parseEnv(readFileSync(envFile, "utf8"));
+} catch (error) {
+  if (error?.code !== "ENOENT") {
+    throw error;
   }
-} catch {}
+}
 
 module.exports = {
   apps: [
@@ -20,8 +20,8 @@ module.exports = {
       cwd: __dirname,
       interpreter: process.env.ASTRO_STAR_NODE || process.execPath,
       env: {
-        PORT: process.env.PORT || env.PORT || 4321,
         ...env,
+        PORT: process.env.PORT || env.PORT || 4321,
       },
     },
   ],
