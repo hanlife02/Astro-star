@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import nodemailer from "nodemailer";
 import type Mail from "nodemailer/lib/mailer";
@@ -33,12 +34,25 @@ function configure(t: TestContext, env: Record<string, string>) {
   }
 }
 
-async function post(action: string, fields: Record<string, string>) {
+async function post(
+  action: string,
+  fields: Record<string, string>,
+  options: { ip?: string; clientAddress?: string } = {},
+) {
+  const headers = new Headers();
+  if (options.ip) headers.set("x-forwarded-for", options.ip);
   const request = new Request(
     "https://example.com/api/subscriptions/preferences",
-    { method: "POST", body: new URLSearchParams({ action, ...fields }) },
+    {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ action, ...fields }),
+    },
   );
-  return POST({ request } as Parameters<typeof POST>[0]);
+  return POST({
+    request,
+    clientAddress: options.clientAddress,
+  } as Parameters<typeof POST>[0]);
 }
 
 test("only confirmed subscribers receive new publications after the baseline", (t) => {
@@ -344,4 +358,251 @@ test("delivery leases and retries survive restarts and unpublished entries drop 
   assert.equal(next.attempts, 1);
   second.recordPublications([oldPost], 9 * minute);
   assert.equal(second.claimDelivery(["telegram"], 20 * minute), undefined);
+});
+
+test("email local-part casing is normalized and matched case-insensitively across fresh and legacy stores", async (t) => {
+  configure(t, {
+    SUBSCRIPTIONS_DB_PATH: ":memory:",
+    SUBSCRIPTIONS_SMTP_HOST: "smtp.example.com",
+    SUBSCRIPTIONS_SMTP_FROM: "test@example.com",
+  });
+  const emails: Mail.Options[] = [];
+  t.mock.method(nodemailer, "createTransport", () => ({
+    sendMail(message: Mail.Options) {
+      emails.push(message);
+    },
+  }));
+
+  const client = { ip: "198.51.100.10" };
+  const subscribeRes = await post(
+    "email",
+    { destination: "Alice@Example.com" },
+    client,
+  );
+  assert.equal(subscribeRes.status, 200);
+  assert.equal(emails.length, 1);
+  assert.deepEqual(emails[0].to, { name: "", address: "alice@example.com" });
+
+  const link = String(emails[0].text).split("\n\n").at(-1)!;
+  const token = new URLSearchParams(new URL(link).hash.slice(1)).get(
+    "subscribe",
+  )!;
+  assert.equal((await post("confirm", { token }, client)).status, 200);
+  assert.equal(emails.length, 2);
+
+  for (const variant of ["alice@example.com", "ALICE@EXAMPLE.COM"]) {
+    const duplicate = await post("email", { destination: variant }, client);
+    assert.equal(duplicate.status, 200);
+    assert.deepEqual(await duplicate.json(), {
+      message: "This email address is already subscribed.",
+      next: "request-unsubscribe",
+    });
+  }
+  assert.equal(emails.length, 2);
+
+  const recovery = await post(
+    "email",
+    { destination: "ALICE@example.com", intent: "unsubscribe" },
+    client,
+  );
+  assert.equal(recovery.status, 200);
+  assert.match((await recovery.json()).message, /for your unsubscribe link/);
+  assert.equal(emails.length, 3);
+  assert.ok(String(emails[2].text).endsWith(link));
+
+  assert.equal((await post("unsubscribe", { token }, client)).status, 200);
+  const inactive = await post(
+    "email",
+    { destination: "Alice@Example.com", intent: "unsubscribe" },
+    client,
+  );
+  assert.equal(inactive.status, 200);
+  assert.equal(
+    (await inactive.json()).message,
+    "This email address has no active subscription.",
+  );
+
+  // Verify existing SQLite DB migration (missing client_key + mixed-case legacy row).
+  const directory = mkdtempSync(join(tmpdir(), "astro-star-legacy-db-"));
+  const filename = join(directory, "subscriptions.sqlite");
+  const legacyToken = "a".repeat(43);
+  const rawDb = new DatabaseSync(filename);
+  rawDb.exec(`
+    CREATE TABLE subscriptions (
+      token TEXT PRIMARY KEY,
+      channel TEXT NOT NULL,
+      destination TEXT NOT NULL,
+      confirmed_at INTEGER,
+      requested_at INTEGER NOT NULL,
+      UNIQUE (channel, destination)
+    );
+    CREATE TABLE opt_in_requests (requested_at INTEGER NOT NULL);
+  `);
+  rawDb
+    .prepare(
+      "INSERT INTO subscriptions (token, channel, destination, confirmed_at, requested_at) VALUES (?, 'email', 'Legacy.Alice@Example.com', 10, 5)",
+    )
+    .run(legacyToken);
+  rawDb.prepare("INSERT INTO opt_in_requests VALUES (5)").run();
+  rawDb.close();
+
+  const migrated = openSubscriptionStore(filename);
+  t.after(() => {
+    migrated.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const legacyLookup = migrated.requestConfirmation(
+    "email",
+    "legacy.alice@example.com",
+    20,
+    "legacy-client",
+  );
+  assert.deepEqual(legacyLookup, {
+    status: "confirmed",
+    token: legacyToken,
+    confirmed: true,
+  });
+});
+
+test("per-client rate limiting isolates abusive IPs and limits status probes without blocking other clients", async (t) => {
+  configure(t, {
+    SUBSCRIPTIONS_DB_PATH: ":memory:",
+    SUBSCRIPTIONS_SMTP_HOST: "smtp.example.com",
+    SUBSCRIPTIONS_SMTP_FROM: "test@example.com",
+  });
+  const emails: Mail.Options[] = [];
+  t.mock.method(nodemailer, "createTransport", () => ({
+    sendMail(message: Mail.Options) {
+      emails.push(message);
+    },
+  }));
+
+  const clientA = { ip: "198.51.100.20, 10.0.0.1" };
+  const clientB = { clientAddress: "198.51.100.21" };
+
+  // Client B subscribes and confirms an address first.
+  const bInitial = await post(
+    "email",
+    { destination: "member-b@example.com" },
+    clientB,
+  );
+  assert.equal(bInitial.status, 200);
+  const bLink = String(emails.at(-1)!.text).split("\n\n").at(-1)!;
+  const bToken = new URLSearchParams(new URL(bLink).hash.slice(1)).get(
+    "subscribe",
+  )!;
+  assert.equal((await post("confirm", { token: bToken }, clientB)).status, 200);
+
+  // Client A exhausts its 15 requests/hour allowance with a mix of opt-ins and status probes.
+  for (let i = 0; i < 15; i += 1) {
+    const fields: Record<string, string> =
+      i % 2 === 0
+        ? { destination: `probe-${i}@example.com`, intent: "unsubscribe" }
+        : { destination: `burst-${i}@example.com` };
+    const response = await post("email", fields, clientA);
+    assert.equal(response.status, 200);
+  }
+
+  // Subsequent subscribe attempts and status enumeration probes from Client A return 429.
+  for (const blockedFields of [
+    { destination: "overflow@example.com" },
+    { destination: "member-b@example.com" },
+    { destination: "member-b@example.com", intent: "unsubscribe" },
+    { destination: "unsubscribed@example.com", intent: "unsubscribe" },
+  ] as Record<string, string>[]) {
+    const blocked = await post("email", blockedFields, clientA);
+    assert.equal(blocked.status, 429);
+    assert.deepEqual(await blocked.json(), {
+      message: "Too many subscription requests. Please try again later.",
+    });
+  }
+
+  // Client B remains unaffected and can still subscribe normally.
+  const bSecond = await post(
+    "email",
+    { destination: "second-b@example.com" },
+    clientB,
+  );
+  assert.equal(bSecond.status, 200);
+  assert.deepEqual(await bSecond.json(), {
+    message: "Check your email for a subscription link.",
+  });
+});
+
+test("transient confirmation send failures return 503 and roll back the cooldown so immediate retries succeed", async (t) => {
+  configure(t, {
+    SUBSCRIPTIONS_DB_PATH: ":memory:",
+    SUBSCRIPTIONS_SMTP_HOST: "smtp.example.com",
+    SUBSCRIPTIONS_SMTP_FROM: "test@example.com",
+  });
+  let shouldFail = true;
+  const emails: Mail.Options[] = [];
+  t.mock.method(nodemailer, "createTransport", () => ({
+    sendMail(message: Mail.Options) {
+      if (shouldFail) throw new Error("Temporary SMTP connection failure");
+      emails.push(message);
+    },
+  }));
+  t.mock.method(console, "warn", () => {});
+
+  const client = { ip: "198.51.100.30" };
+  const failed = await post(
+    "email",
+    { destination: "transient@example.com" },
+    client,
+  );
+  assert.equal(failed.status, 503);
+  assert.deepEqual(await failed.json(), {
+    message: "We couldn’t send the confirmation link. Please try again later.",
+  });
+  assert.equal(emails.length, 0);
+
+  // Provider recovers immediately (within the 15-minute cooldown window).
+  shouldFail = false;
+  const retried = await post(
+    "email",
+    { destination: "transient@example.com" },
+    client,
+  );
+  assert.equal(retried.status, 200);
+  assert.deepEqual(await retried.json(), {
+    message: "Check your email for a subscription link.",
+  });
+  assert.equal(emails.length, 1);
+
+  const link = String(emails[0].text).split("\n\n").at(-1)!;
+  const token = new URLSearchParams(new URL(link).hash.slice(1)).get(
+    "subscribe",
+  )!;
+  const confirmed = await post("confirm", { token }, client);
+  assert.equal(confirmed.status, 200);
+  assert.equal((await confirmed.json()).next, "unsubscribe");
+
+  // Releasing a failed replacement request restores the prior unexpired confirmation token.
+  const store = openSubscriptionStore(":memory:");
+  t.after(() => store.close());
+  const first = store.requestConfirmation("email", "restore@example.com", 0)!;
+  const second = store.requestConfirmation(
+    "email",
+    "restore@example.com",
+    20 * minute,
+  )!;
+  assert.equal(
+    store.releaseConfirmationRequest(
+      "email",
+      "restore@example.com",
+      second.token,
+    ),
+    true,
+  );
+  assert.equal(
+    store.getSubscription(first.token, 20 * minute)?.token,
+    first.token,
+  );
+  const third = store.requestConfirmation(
+    "email",
+    "restore@example.com",
+    20 * minute + 1,
+  )!;
+  assert.notEqual(third.token, first.token);
 });
