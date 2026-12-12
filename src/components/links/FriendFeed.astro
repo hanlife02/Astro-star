@@ -30,7 +30,7 @@ const entries = await getFriendFeedEntries(friendLinks, {
 const hasMoreEntries = entries.length > initialCount;
 
 function toDateParts(date: Date | null) {
-  if (!date) return null;
+  if (!date || Number.isNaN(date.getTime())) return null;
 
   return {
     datetime: date.toISOString(),
