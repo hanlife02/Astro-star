@@ -16,6 +16,8 @@ import TailscaleIcon from "./TailscaleIcon.astro";
 import TelegramIcon from "./TelegramIcon.astro";
 import ThunderbirdIcon from "./ThunderbirdIcon.astro";
 import VscodeIcon from "./VscodeIcon.astro";
+import WechatIcon from "./WechatIcon.astro";
+import YoutubeIcon from "./YoutubeIcon.astro";
 import ZoteroIcon from "./ZoteroIcon.astro";
 import {
   Blocks,
@@ -68,6 +70,10 @@ const customIconAliases: Record<string, string> = {
   vs: "vscode",
   "vs code": "vscode",
   vscode: "vscode",
+  wechat: "wechat",
+  wx: "wechat",
+  youtube: "youtube",
+  yt: "youtube",
   zotero: "zotero",
 };
 
@@ -132,6 +138,10 @@ const fallbackText = name.slice(0, 3).toUpperCase();
     <ThunderbirdIcon />
   ) : customIconKey === "vscode" ? (
     <VscodeIcon />
+  ) : customIconKey === "wechat" ? (
+    <WechatIcon />
+  ) : customIconKey === "youtube" ? (
+    <YoutubeIcon />
   ) : customIconKey === "zotero" ? (
     <ZoteroIcon />
   ) : lucideSvg ? (
