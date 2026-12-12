@@ -1,9 +1,17 @@
 import nodemailer from "nodemailer";
+import type Mail from "nodemailer/lib/mailer";
 import { site } from "../../config/site";
 import { getSubscriptionSettings, type Channel } from "./settings";
 import type { Delivery, openSubscriptionStore } from "./store";
 
 type Settings = ReturnType<typeof getSubscriptionSettings>;
+
+export interface SmtpTransport {
+  sendMail(mailOptions: Mail.Options): unknown;
+  close?(): void;
+}
+
+type SmtpTransportSource = SmtpTransport | (() => SmtpTransport);
 
 interface Message {
   title: string;
@@ -31,10 +39,33 @@ function subscriptionReceipt(channel: Channel, url: string): Message {
   };
 }
 
+export function createSmtpTransport({
+  host,
+  port,
+  user,
+  password,
+}: NonNullable<Settings["smtp"]>): SmtpTransport {
+  return nodemailer.createTransport({
+    pool: true,
+    maxConnections: 1,
+    host,
+    port,
+    secure: port === 465,
+    requireTLS: port !== 465,
+    auth: user ? { user, pass: password } : undefined,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
+    disableFileAccess: true,
+    disableUrlAccess: true,
+  });
+}
+
 export async function deliverQueuedMessage(
   settings: Settings,
   store: ReturnType<typeof openSubscriptionStore>,
   delivery: Delivery,
+  smtpTransport?: SmtpTransportSource,
 ) {
   const subscriber = store.getSubscription(delivery.token);
   if (!subscriber) return;
@@ -54,6 +85,7 @@ export async function deliverQueuedMessage(
       subscriber.channel,
       subscriber.destination,
       message,
+      smtpTransport,
     );
   } catch {
     const willRetry = store.retryDelivery(delivery);
@@ -70,34 +102,31 @@ export async function sendSubscriptionMessage(
   channel: Channel,
   destination: string,
   { title, body, url, manageUrl }: Message,
+  smtpTransport?: SmtpTransportSource,
 ) {
   if (channel === "email" && settings.smtp) {
-    const { host, port, user, password, from } = settings.smtp;
-    const transport = nodemailer.createTransport({
-      host,
-      port,
-      secure: port === 465,
-      requireTLS: port !== 465,
-      auth: user ? { user, pass: password } : undefined,
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 15_000,
-      disableFileAccess: true,
-      disableUrlAccess: true,
-    });
-    await transport.sendMail({
-      from,
-      to: { name: "", address: destination },
-      subject: title,
-      text: [
-        body,
-        url !== manageUrl && url,
-        manageUrl && `Unsubscribe: ${manageUrl}`,
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-      headers: manageUrl ? { "List-Unsubscribe": `<${manageUrl}>` } : undefined,
-    });
+    const sharedTransport =
+      typeof smtpTransport === "function" ? smtpTransport() : smtpTransport;
+    const transport = sharedTransport ?? createSmtpTransport(settings.smtp);
+    try {
+      await transport.sendMail({
+        from: settings.smtp.from,
+        to: { name: "", address: destination },
+        subject: title,
+        text: [
+          body,
+          url !== manageUrl && url,
+          manageUrl && `Unsubscribe: ${manageUrl}`,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        headers: manageUrl
+          ? { "List-Unsubscribe": `<${manageUrl}>` }
+          : undefined,
+      });
+    } finally {
+      if (!sharedTransport) transport.close?.();
+    }
     return;
   }
 
