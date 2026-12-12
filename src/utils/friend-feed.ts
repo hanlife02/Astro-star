@@ -23,6 +23,9 @@ const DEFAULT_MAX_SOURCES = 24;
 const DEFAULT_PER_FEED_LIMIT = 12;
 const DEFAULT_REQUEST_TIMEOUT_MS = 3500;
 const DEFAULT_TOTAL_LIMIT = 24;
+export const MAX_FEED_REDIRECTS = 3;
+export const MAX_FEED_RESPONSE_BYTES = 2 * 1024 * 1024;
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
 const PAGE_ACCEPT_HEADER =
   "text/html,application/xhtml+xml,application/xml;q=0.8,*/*;q=0.5";
 const FEED_ACCEPT_HEADER =
@@ -43,6 +46,11 @@ type FeedItem = Feed["items"][number];
 const requestCache = new Map<string, Promise<string | null>>();
 const feedCache = new Map<string, Promise<Feed | null>>();
 
+export function clearFriendFeedCache() {
+  requestCache.clear();
+  feedCache.clear();
+}
+
 function toPositiveInteger(value: number | undefined, fallback: number) {
   return Number.isFinite(value) && value && value > 0
     ? Math.floor(value)
@@ -53,15 +61,210 @@ function normalizeText(value: string | null | undefined) {
   return (value ?? "").replace(/\s+/g, " ").trim();
 }
 
-function resolveUrl(input: string | null | undefined, base?: string) {
+export function resolveUrl(input: string | null | undefined, base?: string) {
   const value = input?.trim();
   if (!value) return null;
 
   try {
-    return new URL(value, base).toString();
+    const parsed = new URL(value, base);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+
+    return parsed.toString();
   } catch {
     return null;
   }
+}
+
+function parseIpv4Octets(
+  host: string,
+): [number, number, number, number] | null {
+  const parts = host.split(".");
+  if (parts.length !== 4) return null;
+
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    if (part.length > 1 && part.startsWith("0")) return null;
+    const value = Number(part);
+    if (value < 0 || value > 255) return null;
+    octets.push(value);
+  }
+
+  return octets as [number, number, number, number];
+}
+
+function isPrivateOrReservedIpv4([a, b]: [
+  number,
+  number,
+  number,
+  number,
+]): boolean {
+  if (a === 0) return true;
+  if (a === 10) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
+
+  return false;
+}
+
+function parseIpv6Hextets(rawIpv6: string): number[] | null {
+  if (!rawIpv6 || rawIpv6.includes("%")) return null;
+
+  let normalized = rawIpv6.toLowerCase();
+  const lastColon = normalized.lastIndexOf(":");
+  if (lastColon !== -1 && normalized.slice(lastColon + 1).includes(".")) {
+    const ipv4Octets = parseIpv4Octets(normalized.slice(lastColon + 1));
+    if (!ipv4Octets) return null;
+    const high = ((ipv4Octets[0] << 8) | ipv4Octets[1]).toString(16);
+    const low = ((ipv4Octets[2] << 8) | ipv4Octets[3]).toString(16);
+    normalized = `${normalized.slice(0, lastColon + 1)}${high}:${low}`;
+  }
+
+  const doubleColonParts = normalized.split("::");
+  if (doubleColonParts.length > 2) return null;
+
+  const leftGroups = doubleColonParts[0] ? doubleColonParts[0].split(":") : [];
+  const rightGroups =
+    doubleColonParts.length === 2 && doubleColonParts[1]
+      ? doubleColonParts[1].split(":")
+      : [];
+
+  if (doubleColonParts.length === 1 && leftGroups.length !== 8) {
+    return null;
+  }
+  if (
+    doubleColonParts.length === 2 &&
+    leftGroups.length + rightGroups.length >= 8
+  ) {
+    return null;
+  }
+
+  const parseGroup = (group: string) => {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+    return Number.parseInt(group, 16);
+  };
+
+  const hextets: number[] = [];
+  for (const group of leftGroups) {
+    const parsed = parseGroup(group);
+    if (parsed === null) return null;
+    hextets.push(parsed);
+  }
+
+  if (doubleColonParts.length === 2) {
+    const zeroCount = 8 - (leftGroups.length + rightGroups.length);
+    for (let index = 0; index < zeroCount; index += 1) {
+      hextets.push(0);
+    }
+  }
+
+  for (const group of rightGroups) {
+    const parsed = parseGroup(group);
+    if (parsed === null) return null;
+    hextets.push(parsed);
+  }
+
+  return hextets.length === 8 ? hextets : null;
+}
+
+function isPrivateOrReservedIpv6(hextets: readonly number[]): boolean {
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets;
+  const isZeroPrefix80 =
+    h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0;
+
+  if (isZeroPrefix80 && h5 === 0) {
+    if (h6 === 0 && (h7 === 0 || h7 === 1)) return true;
+    return isPrivateOrReservedIpv4([
+      (h6 >> 8) & 0xff,
+      h6 & 0xff,
+      (h7 >> 8) & 0xff,
+      h7 & 0xff,
+    ]);
+  }
+
+  if (isZeroPrefix80 && h5 === 0xffff) {
+    return true;
+  }
+
+  if (
+    h0 === 0x0064 &&
+    h1 === 0xff9b &&
+    h2 === 0 &&
+    h3 === 0 &&
+    h4 === 0 &&
+    h5 === 0
+  ) {
+    if (
+      isPrivateOrReservedIpv4([
+        (h6 >> 8) & 0xff,
+        h6 & 0xff,
+        (h7 >> 8) & 0xff,
+        h7 & 0xff,
+      ])
+    ) {
+      return true;
+    }
+  }
+
+  if ((h0 & 0xfe00) === 0xfc00) return true;
+  if ((h0 & 0xffc0) === 0xfe80) return true;
+  if ((h0 & 0xffc0) === 0xfec0) return true;
+  if ((h0 & 0xff00) === 0xff00) return true;
+
+  return false;
+}
+
+export function isSafePublicHttpUrl(urlString: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(urlString.trim());
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
+
+  const rawHost = parsed.hostname.toLowerCase();
+  if (!rawHost) return false;
+
+  if (rawHost.startsWith("[") || rawHost.endsWith("]")) {
+    if (!rawHost.startsWith("[") || !rawHost.endsWith("]")) return false;
+    const hextets = parseIpv6Hextets(rawHost.slice(1, -1));
+    if (!hextets) return false;
+    return !isPrivateOrReservedIpv6(hextets);
+  }
+
+  const host = rawHost.replace(/\.+$/, "");
+  if (!host) return false;
+
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "local" ||
+    host.endsWith(".local")
+  ) {
+    return false;
+  }
+
+  const ipv4Octets = parseIpv4Octets(host);
+  if (ipv4Octets) {
+    return !isPrivateOrReservedIpv4(ipv4Octets);
+  }
+
+  if (!host.includes(".")) {
+    return false;
+  }
+
+  return true;
 }
 
 function decodeAttributeValue(value: string) {
@@ -105,7 +308,9 @@ function findAlternateFeedHrefs(html: string, pageHref: string) {
     if (!FEED_LINK_TYPE_PATTERN.test(type)) continue;
 
     const resolvedHref = resolveUrl(href, pageHref);
-    if (resolvedHref) hrefs.push(resolvedHref);
+    if (resolvedHref && isSafePublicHttpUrl(resolvedHref)) {
+      hrefs.push(resolvedHref);
+    }
   }
 
   return hrefs;
@@ -136,12 +341,84 @@ function uniqueValues(values: readonly string[]) {
   return Array.from(new Set(values));
 }
 
+async function readResponseTextWithinLimit(
+  response: Response,
+  maxBytes: number,
+): Promise<string | null> {
+  const contentLengthHeader = response.headers.get("content-length")?.trim();
+  if (contentLengthHeader) {
+    const contentLength = Number(contentLengthHeader);
+    if (
+      !Number.isFinite(contentLength) ||
+      contentLength < 0 ||
+      contentLength > maxBytes
+    ) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+  }
+
+  if (!response.body || typeof response.body.getReader !== "function") {
+    const text = await response.text();
+    return new TextEncoder().encode(text).byteLength <= maxBytes ? text : null;
+  }
+
+  const reader = response.body.getReader();
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  let totalBytes = 0;
+  let text = "";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const rawValue: unknown = value;
+      if (rawValue === undefined || rawValue === null) continue;
+
+      let chunk: Uint8Array;
+      if (typeof rawValue === "string") {
+        chunk = encoder.encode(rawValue);
+      } else if (rawValue instanceof Uint8Array) {
+        chunk = rawValue;
+      } else if (ArrayBuffer.isView(rawValue)) {
+        chunk = new Uint8Array(
+          rawValue.buffer,
+          rawValue.byteOffset,
+          rawValue.byteLength,
+        );
+      } else if (rawValue instanceof ArrayBuffer) {
+        chunk = new Uint8Array(rawValue);
+      } else {
+        chunk = encoder.encode(String(rawValue));
+      }
+
+      totalBytes += chunk.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+
+      text += decoder.decode(chunk, { stream: true });
+    }
+
+    text += decoder.decode();
+    return text;
+  } catch {
+    await reader.cancel().catch(() => {});
+    return null;
+  }
+}
+
 async function fetchText(
   href: string,
   accept: string,
   requestTimeoutMs: number,
 ) {
-  const cacheKey = `${accept} ${href}`;
+  const initialHref = resolveUrl(href);
+  if (!initialHref || !isSafePublicHttpUrl(initialHref)) return null;
+
+  const cacheKey = `${accept} ${initialHref}`;
   const cached = requestCache.get(cacheKey);
   if (cached) return cached;
 
@@ -150,18 +427,50 @@ async function fetchText(
     const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
 
     try {
-      const response = await fetch(href, {
-        headers: {
-          accept,
-          "user-agent": "Astro-star friend feed fetcher",
-        },
-        redirect: "follow",
-        signal: controller.signal,
-      });
+      let currentHref = initialHref;
+      const visited = new Set<string>([currentHref]);
 
-      if (!response.ok) return null;
+      for (let redirectCount = 0; ; redirectCount += 1) {
+        if (!isSafePublicHttpUrl(currentHref)) return null;
 
-      return await response.text();
+        const response = await fetch(currentHref, {
+          headers: {
+            accept,
+            "user-agent": "Astro-star friend feed fetcher",
+          },
+          redirect: "manual",
+          signal: controller.signal,
+        });
+
+        if (REDIRECT_STATUS_CODES.has(response.status)) {
+          await response.body?.cancel().catch(() => {});
+          if (redirectCount >= MAX_FEED_REDIRECTS) return null;
+
+          const location = response.headers.get("location");
+          const nextHref = resolveUrl(location, currentHref);
+          if (
+            !nextHref ||
+            !isSafePublicHttpUrl(nextHref) ||
+            visited.has(nextHref)
+          ) {
+            return null;
+          }
+
+          visited.add(nextHref);
+          currentHref = nextHref;
+          continue;
+        }
+
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {});
+          return null;
+        }
+
+        return await readResponseTextWithinLimit(
+          response,
+          MAX_FEED_RESPONSE_BYTES,
+        );
+      }
     } catch {
       return null;
     } finally {
@@ -178,7 +487,7 @@ async function discoverFeedHrefs(
   requestTimeoutMs: number,
 ) {
   const pageHref = resolveUrl(friendLink.href);
-  if (!pageHref) return [];
+  if (!pageHref || !isSafePublicHttpUrl(pageHref)) return [];
 
   const html = await fetchText(pageHref, PAGE_ACCEPT_HEADER, requestTimeoutMs);
   const alternateHrefs = html ? findAlternateFeedHrefs(html, pageHref) : [];
@@ -209,14 +518,24 @@ async function fetchFeed(href: string, requestTimeoutMs: number) {
   return request;
 }
 
-function resolveItemHref(item: FeedItem, feed: Feed, feedHref: string) {
-  return (
-    resolveUrl(item.url, feed.url ?? feedHref) ??
-    resolveUrl(item.id, feed.url ?? feedHref)
-  );
+function toValidDate(date: Date | null | undefined): Date | null {
+  if (!date || Number.isNaN(date.getTime())) return null;
+  return date;
 }
 
-function toFriendFeedEntry(
+function resolveItemHref(item: FeedItem, feed: Feed, feedHref: string) {
+  const baseHref = resolveUrl(feed.url, feedHref) ?? feedHref;
+  const rawUrl = item.url?.trim();
+  const resolvedHref = rawUrl
+    ? resolveUrl(rawUrl, baseHref)
+    : resolveUrl(item.id, baseHref);
+
+  return resolvedHref && isSafePublicHttpUrl(resolvedHref)
+    ? resolvedHref
+    : null;
+}
+
+export function toFriendFeedEntry(
   friendLink: FriendLinkItem,
   feed: Feed,
   feedHref: string,
@@ -238,7 +557,7 @@ function toFriendFeedEntry(
     href,
     sourceHref: friendLink.href,
     feedHref,
-    publishedAt: item.published ?? item.updated ?? null,
+    publishedAt: toValidDate(item.published) ?? toValidDate(item.updated),
   };
 }
 
@@ -288,12 +607,17 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+function getEntryTimestamp(date: Date | null) {
+  if (!date || Number.isNaN(date.getTime())) return 0;
+  return date.getTime();
+}
+
 function compareFriendFeedEntries(
   first: FriendFeedEntry,
   second: FriendFeedEntry,
 ) {
-  const firstTime = first.publishedAt?.getTime() ?? 0;
-  const secondTime = second.publishedAt?.getTime() ?? 0;
+  const firstTime = getEntryTimestamp(first.publishedAt);
+  const secondTime = getEntryTimestamp(second.publishedAt);
 
   if (firstTime !== secondTime) return secondTime - firstTime;
 
@@ -336,7 +660,10 @@ export async function getFriendFeedEntries(
   );
   const totalLimit = toPositiveInteger(options.totalLimit, DEFAULT_TOTAL_LIMIT);
   const sources = friendLinks
-    .filter((friendLink) => Boolean(resolveUrl(friendLink.href)))
+    .filter((friendLink) => {
+      const resolvedHref = resolveUrl(friendLink.href);
+      return Boolean(resolvedHref && isSafePublicHttpUrl(resolvedHref));
+    })
     .slice(0, maxSources);
 
   const entriesBySource = await mapWithConcurrency(
