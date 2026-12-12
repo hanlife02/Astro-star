@@ -127,9 +127,15 @@ const articleJsonLdText = JSON.stringify(articleJsonLd).replace(
   /</g,
   "\\u003c",
 );
+const normalizedProjectUrl = projectUrl.trim();
+const normalizedDocUrl = docUrl.trim();
 const projectLinks = [
-  projectUrl ? { href: projectUrl, label: "Project", kind: "github" } : null,
-  docUrl ? { href: docUrl, label: "Docs", kind: "docs" } : null,
+  normalizedProjectUrl
+    ? { href: normalizedProjectUrl, label: "Project", kind: "github" }
+    : null,
+  normalizedDocUrl
+    ? { href: normalizedDocUrl, label: "Docs", kind: "docs" }
+    : null,
 ].filter(
   (item): item is { href: string; label: string; kind: "github" | "docs" } =>
     Boolean(item),
@@ -214,6 +220,12 @@ const projectLinks = [
               `article-project-link--${link.kind}`,
             ]}
             href={link.href}
+            target={/^https?:\/\//i.test(link.href) ? "_blank" : undefined}
+            rel={
+              /^https?:\/\//i.test(link.href)
+                ? "noopener noreferrer"
+                : undefined
+            }
             aria-label={link.label}
             data-icon-tooltip={link.label}
           >
