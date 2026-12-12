@@ -2,15 +2,31 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SitemapItem } from "@astrojs/sitemap";
+import { parse as parseYaml } from "yaml";
 import { resolveContentDates } from "./content-dates";
 import { resolveContentSlug } from "./content-slug";
+import { getContentTagHref, normalizeContentTags } from "./content-tags";
+import { isPublishedFrontmatter } from "./content-visibility";
 import { getLoaderEntryId } from "./loader-entry-id";
 
-type Frontmatter = Record<string, boolean | number | string | undefined>;
-type GitTimestampManifest = Record<
+interface Frontmatter {
+  createdAt?: unknown;
+  published?: unknown;
+  routeSlug?: unknown;
+  slug?: unknown;
+  tags?: unknown;
+  updatedAt?: unknown;
+}
+
+export type GitTimestampManifest = Record<
   string,
   { createdAt: string | null; updatedAt: string | null }
 >;
+
+export interface SitemapLastmodOptions {
+  contentRoot?: string;
+  gitTimestamps?: GitTimestampManifest;
+}
 
 const CONTENT_COLLECTIONS = ["blog", "note", "project"] as const;
 const PROJECT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -28,6 +44,7 @@ interface ContentRouteEntry {
   id: string;
   path: string;
   routeSlug?: number | string;
+  tags?: readonly string[];
 }
 
 function isContentCollection(
@@ -47,44 +64,18 @@ function toDate(value: string | null | undefined) {
   return isValidDate(date) ? date : null;
 }
 
-function parseFrontmatterValue(value: string) {
-  const trimmed = value.trim();
-  const quoted = trimmed.match(/^(['"])(.*)\1$/);
+function parseFrontmatter(source: string): Frontmatter {
+  const match = source.match(/^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n|$)/);
+  if (!match) return {};
 
-  if (quoted) {
-    return quoted[2].replace(/\\(["'])/g, "$1");
+  try {
+    const parsed = parseYaml(match[1] ?? "");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Frontmatter)
+      : {};
+  } catch {
+    return {};
   }
-
-  if (/^-?\d+$/.test(trimmed)) {
-    return Number(trimmed);
-  }
-
-  if (/^(true|false)$/i.test(trimmed)) {
-    return trimmed.toLowerCase() === "true";
-  }
-
-  return trimmed;
-}
-
-function parseFrontmatter(source: string) {
-  const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---\s*/);
-  const frontmatter: Frontmatter = {};
-
-  if (!match) return frontmatter;
-
-  for (const line of match[1].split(/\r?\n/)) {
-    if (!line.trim() || line.trimStart().startsWith("#") || /^\s/.test(line)) {
-      continue;
-    }
-
-    const separatorIndex = line.indexOf(":");
-    if (separatorIndex < 1) continue;
-
-    const key = line.slice(0, separatorIndex).trim();
-    frontmatter[key] = parseFrontmatterValue(line.slice(separatorIndex + 1));
-  }
-
-  return frontmatter;
 }
 
 function readGitTimestamps() {
@@ -99,13 +90,20 @@ function readGitTimestamps() {
   }
 }
 
-function getStringFrontmatterValue(value: Frontmatter[string]) {
-  return typeof value === "string" ? value.trim() : "";
+function getDateFrontmatterValue(value: unknown) {
+  if (value instanceof Date) return value;
+  return typeof value === "string" ? value.trim() : undefined;
 }
 
-function getSlugFrontmatterValue(value: Frontmatter[string]) {
+function getSlugFrontmatterValue(value: unknown) {
   return typeof value === "string" || typeof value === "number"
     ? value
+    : undefined;
+}
+
+function getTagsFrontmatterValue(value: unknown) {
+  return Array.isArray(value)
+    ? value.filter((tag): tag is string => typeof tag === "string")
     : undefined;
 }
 
@@ -137,10 +135,6 @@ function getContentId(
   return getLoaderEntryId(path, frontmatterSlug);
 }
 
-function getContentPath(path: string) {
-  return relative(PROJECT_ROOT, path).split(sep).join("/");
-}
-
 function setLatest(map: Map<string, Date>, path: string, date: Date) {
   const existing = map.get(path);
 
@@ -153,27 +147,37 @@ function toSitemapUrl(siteUrl: string, path: string) {
   return new URL(path, siteUrl).toString();
 }
 
-function getEntries() {
-  const gitTimestamps = readGitTimestamps();
+function getEntries(options?: SitemapLastmodOptions) {
+  const contentRoot = options?.contentRoot ?? CONTENT_ROOT;
+  const gitTimestamps = options?.gitTimestamps ?? readGitTimestamps();
 
-  return listContentFiles(CONTENT_ROOT).flatMap((path) => {
-    const contentPath = getContentPath(path);
-    const relativeContentPath = relative(CONTENT_ROOT, path)
+  return listContentFiles(contentRoot).flatMap((path) => {
+    const relativeContentPath = relative(contentRoot, path)
       .split(sep)
       .join("/");
+    const contentPath = `src/content/${relativeContentPath}`;
     const [collection] = relativeContentPath.split("/");
 
     if (!["blog", "note", "page", "project"].includes(collection)) return [];
 
     const source = readFileSync(path, "utf8");
     const frontmatter = parseFrontmatter(source);
-    if (frontmatter.published === false) return [];
+    if (
+      !isPublishedFrontmatter({
+        published:
+          typeof frontmatter.published === "boolean"
+            ? frontmatter.published
+            : undefined,
+      })
+    ) {
+      return [];
+    }
 
     const gitTimestamp = gitTimestamps[contentPath];
     const { createdAt, updatedAt } = resolveContentDates(
       {
-        createdAt: getStringFrontmatterValue(frontmatter.createdAt),
-        updatedAt: getStringFrontmatterValue(frontmatter.updatedAt),
+        createdAt: getDateFrontmatterValue(frontmatter.createdAt),
+        updatedAt: getDateFrontmatterValue(frontmatter.updatedAt),
       },
       {
         createdAt: toDate(gitTimestamp?.createdAt),
@@ -195,13 +199,17 @@ function getEntries() {
         ),
         path: contentPath,
         routeSlug: getSlugFrontmatterValue(frontmatter.routeSlug),
+        tags: getTagsFrontmatterValue(frontmatter.tags),
       } satisfies ContentRouteEntry,
     ];
   });
 }
 
-export function createSitemapLastmodSerializer(siteUrl: string) {
-  const entries = getEntries();
+export function createSitemapLastmodSerializer(
+  siteUrl: string,
+  options?: SitemapLastmodOptions,
+) {
+  const entries = getEntries(options);
   const lastmodByPath = new Map<string, Date>();
 
   for (const entry of entries) {
@@ -217,6 +225,15 @@ export function createSitemapLastmodSerializer(siteUrl: string) {
     setLatest(lastmodByPath, `/${entry.collection}/${slug}/`, entry.date);
     setLatest(lastmodByPath, `/${entry.collection}/`, entry.date);
     setLatest(lastmodByPath, "/", entry.date);
+
+    for (const tag of normalizeContentTags(entry.tags)) {
+      if (!tag.slug) continue;
+      setLatest(
+        lastmodByPath,
+        getContentTagHref(entry.collection, tag.slug),
+        entry.date,
+      );
+    }
   }
 
   const lastmodByUrl = new Map(

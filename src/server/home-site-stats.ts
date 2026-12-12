@@ -37,6 +37,23 @@ export function getSiteFixedPageFiles() {
   return Object.keys(import.meta.glob("/src/pages/**/*.astro"));
 }
 
+function resolveEntryPublishDate(
+  entry: SiteStatsContentEntry,
+  section: ContentSection,
+): Date | null {
+  const contentPath =
+    entry.filePath ?? `src/content/${section}/${entry.id}.mdx`;
+  const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
+    getGitTimestamps(contentPath);
+  const { createdAt, updatedAt } = resolveContentDates(entry.data, {
+    createdAt: gitCreatedAt,
+    updatedAt: gitUpdatedAt,
+  });
+  const pubDate = createdAt ?? updatedAt;
+  if (!pubDate || Number.isNaN(pubDate.getTime())) return null;
+  return pubDate;
+}
+
 export function buildHomeWalineSiteStatsPaths(
   entriesBySection: Record<ContentSection, readonly SiteStatsContentEntry[]>,
   fixedPageFiles: readonly string[] = getSiteFixedPageFiles(),
@@ -48,9 +65,12 @@ export function buildHomeWalineSiteStatsPaths(
 
   const contentPagePaths = CONTENT_SECTIONS.flatMap((section) => {
     const entries = entriesBySection[section];
+    const datedEntries = entries.filter(
+      (entry) => resolveEntryPublishDate(entry, section) !== null,
+    );
     const tags = buildSectionTags(
       section,
-      entries.map((entry) => ({ id: entry.id, tags: entry.data.tags })),
+      datedEntries.map((entry) => ({ id: entry.id, tags: entry.data.tags })),
     );
 
     return [
@@ -75,17 +95,9 @@ export function buildHomeWalineSiteStatsPaths(
 
     for (const entry of entriesBySection[section]) {
       const slug = resolveContentSlug(entry.id, entry.data.routeSlug);
-      const contentPath =
-        entry.filePath ?? `src/content/${section}/${entry.id}.mdx`;
-      const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
-        getGitTimestamps(contentPath);
-      const { createdAt, updatedAt } = resolveContentDates(entry.data, {
-        createdAt: gitCreatedAt,
-        updatedAt: gitUpdatedAt,
-      });
-      const pubDate = createdAt ?? updatedAt;
+      const pubDate = resolveEntryPublishDate(entry, section);
 
-      if (!slug || !pubDate || Number.isNaN(pubDate.getTime())) continue;
+      if (!slug || !pubDate) continue;
 
       datedArticles.push({
         href: `/${section}/${slug}/`,
