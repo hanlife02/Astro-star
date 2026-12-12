@@ -4,15 +4,17 @@ import HomePageContent from "../components/home/HomePageContent.astro";
 import { site } from "../config/site";
 import { socialDisplay } from "../config/social";
 import { getSocialLinks } from "../utils/social";
-import { resolveContentDates } from "../utils/content-dates";
-import { resolveContentSlug } from "../utils/content-slug";
+import {
+  groupItemsByYear,
+  resolvePublishedSectionEntries,
+  type ContentSection,
+  type SectionEntryLike,
+} from "../utils/content-archive";
 import {
   formatContentDate,
   getContentMonthDay,
-  getContentYear,
   toContentIsoString,
 } from "../utils/content-time-zone";
-import { resolveContentTitle } from "../utils/content-title";
 import { isPublishedContentEntry } from "../utils/content-visibility";
 import { getGitTimestamps } from "../utils/git-timestamps";
 import { countContentWords } from "../utils/content-word-count";
@@ -46,82 +48,30 @@ interface LatestArticleItem {
   timestamp: number;
 }
 
-interface LatestTimelineGroup {
-  year: string;
-  articles: LatestArticleItem[];
-}
-
-function resolveEntryPublishDates(
-  entry:
-    | (typeof latestBlogEntries)[number]
-    | (typeof latestNoteEntries)[number]
-    | (typeof projectEntries)[number],
-  section: "blog" | "note" | "project",
-) {
-  const contentPath =
-    entry.filePath ?? `src/content/${section}/${entry.id}.mdx`;
-  const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
-    getGitTimestamps(contentPath);
-  const { createdAt, updatedAt } = resolveContentDates(entry.data, {
-    createdAt: gitCreatedAt,
-    updatedAt: gitUpdatedAt,
-  });
-  const pubDate = createdAt ?? updatedAt;
-
-  if (!pubDate || Number.isNaN(pubDate.getTime())) return null;
-
-  return { createdAt, updatedAt, pubDate };
-}
-
 function buildLatestArticles(
-  entries:
-    | Awaited<typeof latestBlogEntries>
-    | Awaited<typeof latestNoteEntries>
-    | Awaited<typeof projectEntries>,
-  section: "blog" | "note" | "project",
+  entries: readonly SectionEntryLike[],
+  section: ContentSection,
 ) {
-  const articles: LatestArticleItem[] = [];
+  return resolvePublishedSectionEntries(section, entries, getGitTimestamps).map(
+    (resolved) => {
+      const pubDateIso = toContentIsoString(resolved.publishedAt);
 
-  for (const entry of entries) {
-    const title = resolveContentTitle(entry.id, entry.data.title);
-    const slug = resolveContentSlug(entry.id, entry.data.routeSlug);
-    const dates = resolveEntryPublishDates(entry, section);
-
-    if (!slug || !dates) continue;
-
-    const { createdAt, updatedAt, pubDate } = dates;
-
-    articles.push({
-      title,
-      href: `/${section}/${slug}/`,
-      pubDateIso: toContentIsoString(pubDate),
-      createdAtIso: createdAt
-        ? toContentIsoString(createdAt)
-        : toContentIsoString(pubDate),
-      updatedAtIso: updatedAt
-        ? toContentIsoString(updatedAt)
-        : toContentIsoString(pubDate),
-      displayDate: getContentMonthDay(pubDate),
-      year: getContentYear(pubDate),
-      timestamp: pubDate.getTime(),
-    });
-  }
-
-  return articles.sort((a, b) => b.timestamp - a.timestamp);
-}
-
-function buildLatestTimelineGroups(latestArticles: LatestArticleItem[]) {
-  return latestArticles.reduce<LatestTimelineGroup[]>((groups, article) => {
-    const currentGroup = groups[groups.length - 1];
-
-    if (currentGroup?.year === article.year) {
-      currentGroup.articles.push(article);
-      return groups;
-    }
-
-    groups.push({ year: article.year, articles: [article] });
-    return groups;
-  }, []);
+      return {
+        title: resolved.title,
+        href: resolved.href,
+        pubDateIso,
+        createdAtIso: resolved.createdAt
+          ? toContentIsoString(resolved.createdAt)
+          : pubDateIso,
+        updatedAtIso: resolved.updatedAt
+          ? toContentIsoString(resolved.updatedAt)
+          : pubDateIso,
+        displayDate: getContentMonthDay(resolved.publishedAt),
+        year: resolved.year,
+        timestamp: resolved.timestamp,
+      } satisfies LatestArticleItem;
+    },
+  );
 }
 
 const blogArticles = buildLatestArticles(latestBlogEntries, "blog");
@@ -159,8 +109,8 @@ const walineStats = import.meta.env.PROD
   : undefined;
 const latestBlogArticles = blogArticles.slice(0, 4);
 const latestNoteArticles = noteArticles.slice(0, 4);
-const latestBlogTimelineGroups = buildLatestTimelineGroups(latestBlogArticles);
-const latestNoteTimelineGroups = buildLatestTimelineGroups(latestNoteArticles);
+const latestBlogTimelineGroups = groupItemsByYear(latestBlogArticles);
+const latestNoteTimelineGroups = groupItemsByYear(latestNoteArticles);
 const profileLinks = getSocialLinks(socialDisplay.home).slice(0, 4);
 ---
 
