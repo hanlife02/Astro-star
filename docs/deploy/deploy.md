@@ -15,7 +15,7 @@ Step-by-step guide -- even beginners can deploy!
 ## Environment Preparation
 
 - Node.js `>= 22`
-- pnpm `10.30.x`
+- pnpm `11.15.x`
 - PM2
 
 ## Deployment Process
@@ -55,7 +55,7 @@ ALGOLIA_ADMIN_API_KEY=xxxxxxxxxxxxxxxx
 **3. Build and run**
 
 ```bash
-pnpm check
+pnpm check:types
 pnpm build
 pm2 start ecosystem.config.cjs
 pm2 save
@@ -99,15 +99,15 @@ git clone [fork-repo]
 
 ### Confirm the Deployment Branch After Forking
 
-Open `.github/workflows/deploy.yml` in your fork and confirm the branch that triggers deployment:
+`.github/workflows/deploy.yml` already distinguishes forked repositories automatically:
 
 ```yaml
-on:
-  push:
-    branches: [main]
+if: >-
+  (github.repository == 'hanlife02/Astro-star' && github.ref_name == 'Ethan') ||
+  (github.repository != 'hanlife02/Astro-star' && github.ref_name == 'main')
 ```
 
-For a normal fork, keep or change this value to `main`, because your fork usually deploys from its default branch. The upstream maintainer may use another personal content branch, such as `Ethan`, to keep `main` as the reusable theme template.
+For any forked repository, pushes to `main` deploy automatically without editing `.github/workflows/deploy.yml`. Only the upstream `hanlife02/Astro-star` repository deploys from `Ethan` so `main` stays a clean reusable template.
 
 ### 3. Modify Configuration
 
@@ -119,7 +119,7 @@ For modifying articles, refer to [Creating Content](../creation/content.md).
 
 ### 5. Set Up Actions Secrets
 
-Open your forked repo on GitHub, and set the following Secrets as shown below.
+Open your forked repo on GitHub (`Settings -> Secrets and variables -> Actions`). Note that GitHub Actions separates encrypted **Secrets** (`secrets.*`) from plain-text **Variables** (`vars.*`): putting a Variable under Secrets will cause the workflow to fall back to its default value instead of reading your setting.
 
 ![1](/figures/1.png)
 
@@ -127,29 +127,49 @@ Open your forked repo on GitHub, and set the following Secrets as shown below.
 
 ![3](/figures/3.png)
 
-Required:
+#### Required Repository Secrets (`Actions -> Secrets`)
 
 | Secret            | Description                    |
 | ----------------- | ------------------------------ |
 | `SSH_HOST`        | Server public IP or domain     |
 | `SSH_PRIVATE_KEY` | SSH private key for deployment |
 
-Optional Secrets (add as needed):
+#### Optional Repository Secrets (`Actions -> Secrets`)
 
-| Secret                     | Default        | Description                                                                      |
-| -------------------------- | -------------- | -------------------------------------------------------------------------------- |
-| `SSH_USER`                 | `ubuntu`       | SSH user                                                                         |
-| `SSH_PORT`                 | `22`           | SSH port                                                                         |
-| `DEPLOY_PATH`              | `~/Astro-star` | Directory to deploy on the server                                                |
-| `PM2_APP_NAME`             | `Astro-star`   | PM2 app name                                                                     |
-| `APP_PORT`                 | `4321`         | Node server port                                                                 |
-| `PUBLIC_WALINE_SERVER_URL` | empty          | Waline server URL written to server `.env`                                       |
-| `GH_TOKEN`                 | empty          | Read-only PAT used by the repository card API and written unchanged to `.env`    |
-| `ALGOLIA_ADMIN_API_KEY`    | empty          | Algolia admin API key                                                            |
-| `ALGOLIA_WRITE_API_KEY`    | empty          | Algolia write API key                                                            |
-| `ACTIONS_PAT`              | empty          | Upstream cross-repository dispatch or branch pushes; normal forks do not need it |
+| Secret                                  | Default | Description                                                                                               |
+| --------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `WALINE_SERVER_URL`                     | empty   | Waline comment server URL (`PUBLIC_WALINE_SERVER_URL` is also supported)                                  |
+| `GH_TOKEN`                              | empty   | Read-only GitHub PAT used by the repository card API at runtime and written to server `.env`              |
+| `CODETIME_TOKEN`                        | empty   | CodeTime token used during homepage prerendering and written to server `.env`                             |
+| `ALGOLIA_ADMIN_API_KEY`                 | empty   | Algolia admin API key used by `pnpm run algolia:sync`                                                     |
+| `ALGOLIA_WRITE_API_KEY`                 | empty   | Algolia write API key used by `pnpm run algolia:sync`                                                     |
+| `SUBSCRIPTIONS_SMTP_PASSWORD`           | empty   | SMTP password for email subscriptions (must be paired with `SUBSCRIPTIONS_SMTP_USER`)                     |
+| `SUBSCRIPTIONS_TELEGRAM_BOT_TOKEN`      | empty   | Telegram Bot token from `@BotFather` for Telegram subscriptions                                           |
+| `SUBSCRIPTIONS_TELEGRAM_WEBHOOK_SECRET` | empty   | Random secret token used to verify incoming Telegram webhook requests                                     |
+| `ACTIONS_PAT`                           | empty   | Upstream maintainer PAT for cross-repo docs dispatch and `main -> Ethan` sync; normal forks do not use it |
 
-GitHub Actions automatically provides the `github.token` context for the current workflow, so it must not be created as a repository secret. Use a separate read-only PAT for `GH_TOKEN`; the deployment workflow writes the same name to the server `.env`. Do not reuse the write-capable `ACTIONS_PAT` for the server runtime.
+GitHub Actions automatically provides the `github.token` context for the current workflow, so do not create it as a repository secret. Use a separate read-only PAT for `GH_TOKEN`, and never reuse a write-capable `ACTIONS_PAT` in the server runtime.
+
+#### Optional Repository Variables (`Actions -> Variables`)
+
+Configure these under the **Variables** tab (`Settings -> Secrets and variables -> Actions -> Variables`):
+
+| Variable                              | Default                               | Description                                                                   |
+| ------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------- |
+| `SSH_USER`                            | `ubuntu`                              | SSH login username                                                            |
+| `SSH_PORT`                            | `22`                                  | SSH port                                                                      |
+| `DEPLOY_PATH`                         | `~/Astro-star`                        | Target deployment directory on the server                                     |
+| `PM2_APP_NAME`                        | `Astro-star`                          | PM2 application process name                                                  |
+| `APP_PORT`                            | `4321`                                | Node server listening port                                                    |
+| `SUBSCRIPTIONS_BARK`                  | empty                                 | Set to `true` to enable the Bark push subscription channel                    |
+| `SUBSCRIPTIONS_DB_PATH`               | `.subscriptions/subscriptions.sqlite` | SQLite database file path storing subscriber preferences and delivery records |
+| `SUBSCRIPTIONS_SMTP_HOST`             | empty                                 | SMTP server hostname for email subscriptions                                  |
+| `SUBSCRIPTIONS_SMTP_PORT`             | `587`                                 | SMTP server port                                                              |
+| `SUBSCRIPTIONS_SMTP_FROM`             | empty                                 | Sender address for subscription emails (e.g. `Astro-star <mail@example.com>`) |
+| `SUBSCRIPTIONS_SMTP_USER`             | empty                                 | SMTP login username (paired with `SUBSCRIPTIONS_SMTP_PASSWORD`)               |
+| `SUBSCRIPTIONS_TELEGRAM_BOT_USERNAME` | empty                                 | Telegram Bot username without `@` (5--32 alphanumeric/underscore characters)  |
+
+> Tip: If you update Secrets or Variables without changing source files, open the **Actions** tab and trigger **Build & Deploy** manually (`Run workflow`) so the source-hash cache is bypassed and the new settings are synced to the server.
 
 ### 6. Push Changes
 
@@ -182,6 +202,26 @@ Here we use a domain registered on Alibaba Cloud as an example. Point your regis
 ### 9. Reverse Proxy Configuration
 
 For reverse proxy configuration, refer to [Reverse Proxy Configuration](./proxy.md).
+
+## Optional: Subscriptions (Email / Bark / Telegram)
+
+Astro-star includes a built-in article update subscription service supporting Email, Bark, and Telegram channels. You can enable any subset of channels; unconfigured channels stay hidden automatically, and when none are enabled the background dispatch worker is not started.
+
+1. **Channel requirements**:
+   - **Email**: configure `SUBSCRIPTIONS_SMTP_HOST` and `SUBSCRIPTIONS_SMTP_FROM` (plus optional `SUBSCRIPTIONS_SMTP_PORT`, default `587`, and paired `SUBSCRIPTIONS_SMTP_USER` + `SUBSCRIPTIONS_SMTP_PASSWORD` when SMTP authentication is required).
+   - **Bark**: set `SUBSCRIPTIONS_BARK=true`.
+   - **Telegram**: configure `SUBSCRIPTIONS_TELEGRAM_BOT_USERNAME`, `SUBSCRIPTIONS_TELEGRAM_BOT_TOKEN`, and `SUBSCRIPTIONS_TELEGRAM_WEBHOOK_SECRET`.
+2. **Where to configure**:
+   - **GitHub Actions deployment**: add the non-sensitive `SUBSCRIPTIONS_*` settings under **Repository Variables** and the 3 credentials (`SUBSCRIPTIONS_SMTP_PASSWORD`, `SUBSCRIPTIONS_TELEGRAM_BOT_TOKEN`, `SUBSCRIPTIONS_TELEGRAM_WEBHOOK_SECRET`) under **Repository Secrets** as listed in Step 5. During deployment, the workflow writes `.env.subscriptions.json` (`chmod 600`) on the server and preserves the `.subscriptions/` SQLite directory across releases.
+   - **Manual deployment**: create a `.env.subscriptions` file in the server project root containing your `SUBSCRIPTIONS_*` key-value pairs before starting PM2 (`subscriptions-env.mjs` loads `.env.subscriptions` automatically).
+3. **Register the Telegram Webhook** (required once after HTTPS reverse proxy is live if Telegram subscriptions are enabled):
+
+```bash
+cd ~/Astro-star
+./register-telegram-webhook.mjs https://your-domain.com
+```
+
+This registers `https://your-domain.com/api/subscriptions/telegram` with Telegram using `SUBSCRIPTIONS_TELEGRAM_BOT_TOKEN` and `SUBSCRIPTIONS_TELEGRAM_WEBHOOK_SECRET`.
 
 ## Congratulations!
 

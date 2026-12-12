@@ -20,6 +20,8 @@ Only move into component, layout, and style layers when configuration and conten
 
 ## Local Development Workflow
 
+Environment requirements: **Node.js `>= 22`**, **pnpm `11.15.x`**, and **Astro `7.4.x` (`7.x`)**.
+
 ```bash
 git clone https://github.com/hanlife02/Astro-star.git
 cd Astro-star
@@ -27,11 +29,16 @@ pnpm install
 pnpm dev
 ```
 
-Before submitting, it is recommended to run at least:
+Verification commands:
+
+- `pnpm check:types`: runs Astro and TypeScript type checking only.
+- `pnpm check`: runs `check:types`, `format:check`, `build`, and content/asset/dependency audits.
+- `pnpm verify`: runs `pnpm check` plus the full automated test suite.
+
+Before opening a pull request, run:
 
 ```bash
-pnpm check
-pnpm build
+pnpm verify
 ```
 
 ## Contribution Guidelines

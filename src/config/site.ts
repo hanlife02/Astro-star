@@ -1,4 +1,51 @@
-export const site = {
+export interface BeianLinkItem {
+  text: string;
+  href: string;
+}
+
+export interface SiteConfig {
+  profile: {
+    name: string;
+    avatarSrc: string;
+    bio: string;
+    intro: string;
+    signatureSvg: string;
+  };
+  site: {
+    name: string;
+    url: string;
+    description: string;
+    iconSrc: string;
+    rssLanguage?: string;
+    startYear: number;
+    footer: {
+      name: string;
+      repoHref: string;
+    };
+    beian?: {
+      icp?: BeianLinkItem;
+      moe?: BeianLinkItem;
+    };
+    codeRainKeywords: readonly string[];
+    nav: readonly {
+      label: string;
+      href: string;
+    }[];
+  };
+  articleActions: {
+    license: {
+      name: string;
+      href: string;
+      statement: string;
+    };
+    reward: {
+      wechatQrSrc: string;
+      alipayQrSrc: string;
+    };
+  };
+}
+
+export const site: SiteConfig = {
   profile: {
     name: "Astro-star",
     avatarSrc: "/avatar.svg",
@@ -76,6 +123,4 @@ export const site = {
       alipayQrSrc: "",
     },
   },
-} as const;
-
-export type SiteConfig = typeof site;
+};
