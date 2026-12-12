@@ -206,7 +206,10 @@
     color 0.18s ease;
 }
 
-.friend-feed-control[hidden] {
+.content-page-body .friend-feed-list[hidden],
+.friend-feed-actions[hidden],
+.friend-feed-control[hidden],
+.friend-feed-empty[hidden] {
   display: none;
 }
 
