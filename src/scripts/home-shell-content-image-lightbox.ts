@@ -75,23 +75,45 @@ function getLightboxCloseButton(lightbox: HTMLElement) {
   return lightbox.querySelector(".content-image-lightbox-close");
 }
 
-function isLightboxOpen(lightbox: HTMLElement | null) {
-  return lightbox instanceof HTMLElement && !lightbox.hidden;
+function isLightboxOpen(lightbox: HTMLElement | null): lightbox is HTMLElement {
+  return (
+    lightbox instanceof HTMLElement &&
+    !lightbox.hidden &&
+    lightbox.dataset.lightboxState === "open"
+  );
+}
+
+function finishClosingLightbox(lightbox: HTMLElement) {
+  closeLightboxTimer = 0;
+  lightbox.hidden = true;
+  lightbox.dataset.lightboxState = "closed";
+  lastFocusedElement?.focus({ preventScroll: true });
+  lastFocusedElement = null;
+}
+
+function prefersReducedMotion() {
+  return (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }
 
 function closeLightbox() {
   const lightbox = document.getElementById(LIGHTBOX_ID);
-  if (!(lightbox instanceof HTMLElement) || lightbox.hidden) return;
+  if (!isLightboxOpen(lightbox)) return;
 
   window.clearTimeout(closeLightboxTimer);
-  lightbox.dataset.lightboxState = "closing";
+  closeLightboxTimer = 0;
   document.documentElement.classList.remove("content-image-lightbox-open");
 
+  if (prefersReducedMotion()) {
+    finishClosingLightbox(lightbox);
+    return;
+  }
+
+  lightbox.dataset.lightboxState = "closing";
   closeLightboxTimer = window.setTimeout(() => {
-    lightbox.hidden = true;
-    lightbox.dataset.lightboxState = "closed";
-    lastFocusedElement?.focus({ preventScroll: true });
-    lastFocusedElement = null;
+    finishClosingLightbox(lightbox);
   }, 180);
 }
 
@@ -107,14 +129,24 @@ function openLightbox(sourceImage: HTMLImageElement) {
   window.clearTimeout(closeLightboxTimer);
   closeLightboxTimer = 0;
 
-  lastFocusedElement =
-    document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
+  const activeElement = document.activeElement;
+  if (
+    activeElement instanceof HTMLElement &&
+    activeElement.closest(`#${LIGHTBOX_ID}`) !== lightbox
+  ) {
+    lastFocusedElement = activeElement;
+  } else if (!(activeElement instanceof HTMLElement)) {
+    lastFocusedElement = null;
+  }
+
   // `src` holds the full-size variant while `currentSrc` is whatever narrow
   // srcset candidate the browser picked for the article column — opening that
   // one full-screen would show a blown-up thumbnail.
-  image.src = sourceImage.src || sourceImage.currentSrc;
+  const nextSrc = sourceImage.src || sourceImage.currentSrc;
+  if (image.getAttribute("src") !== nextSrc) {
+    image.removeAttribute("src");
+  }
+  image.src = nextSrc;
   image.alt = sourceImage.alt;
 
   if (caption instanceof HTMLElement) {
@@ -135,7 +167,9 @@ function getClickedContentImage(target: EventTarget | null) {
   if (!(target instanceof Element)) return null;
 
   const image = target.closest(".content-image-figure img");
-  return image instanceof HTMLImageElement ? image : null;
+  if (!(image instanceof HTMLImageElement) || image.closest("a")) return null;
+
+  return image;
 }
 
 export function cleanupHomeShellContentImageLightbox() {
@@ -195,23 +229,21 @@ export function initHomeShellContentImageLightbox() {
       if (
         image &&
         (event.key === "Enter" || event.key === " ") &&
-        !isLightboxOpen(lightbox instanceof HTMLElement ? lightbox : null)
+        !isLightboxOpen(lightbox)
       ) {
         event.preventDefault();
         openLightbox(image);
         return;
       }
 
+      if (!isLightboxOpen(lightbox)) return;
+
       if (event.key === "Escape") {
         closeLightbox();
         return;
       }
 
-      if (
-        event.key === "Tab" &&
-        lightbox instanceof HTMLElement &&
-        isLightboxOpen(lightbox)
-      ) {
+      if (event.key === "Tab") {
         const closeButton = getLightboxCloseButton(lightbox);
 
         if (closeButton instanceof HTMLButtonElement) {
