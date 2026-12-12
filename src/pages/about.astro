@@ -5,6 +5,7 @@ import ContentMetadata from "../components/content/ContentMetadata.astro";
 import WalineComments from "../components/content/WalineComments.astro";
 import { site } from "../config/site";
 import { resolveContentDates } from "../utils/content-dates";
+import { hasMathSyntax } from "../utils/content-math";
 import { formatContentDateTime } from "../utils/content-time-zone";
 import { countContentWords } from "../utils/content-word-count";
 import { getGitTimestamps } from "../utils/git-timestamps";
@@ -67,6 +68,7 @@ const tocHeadings = [
   canonicalUrl={canonicalUrl}
   ogTitle={title}
   ogType="website"
+  includeKatexStyles={hasMathSyntax(pageSource)}
   contentClass="content-page content-page--article content-page--about"
   contentAriaLabel="About content"
   tocAriaLabel="About table of contents"
