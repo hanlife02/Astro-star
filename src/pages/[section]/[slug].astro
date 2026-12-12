@@ -9,6 +9,7 @@ import {
   resolveContentImage,
   resolveSocialImageSrc,
 } from "../../utils/content-image";
+import { hasMathSyntax } from "../../utils/content-math";
 import {
   assertUniqueContentSlugs,
   resolveContentSlug,
@@ -78,6 +79,7 @@ if (!articleEntry) {
 const { Content, headings } = await render(articleEntry);
 const articleSource = articleEntry.body ?? "";
 const title = resolveContentTitle(articleEntry.id, articleEntry.data.title);
+const contentDescription = articleEntry.data.description?.trim();
 const description = resolveContentDescription(
   articleSource,
   articleEntry.data.description,
@@ -118,16 +120,6 @@ const formatDateTime = (value: Date | null) => {
   return formatContentDateTime(value);
 };
 
-const stripNonContentBlocks = (source: string) =>
-  source.replace(/^---[\s\S]*?---\s*/u, "").replace(/```[\s\S]*?```/g, "");
-
-const hasMathSyntax = (source: string) => {
-  const contentSource = stripNonContentBlocks(source);
-  return /\$\$|\\\[|\\\(|\\begin\{|(^|[^$])\$[^$\n]+\$(?!\$)/m.test(
-    contentSource,
-  );
-};
-
 const articleWordCount = countContentWords(articleSource);
 const includeKatexStyles = hasMathSyntax(articleSource);
 const canonicalUrl = new URL(articleRoutePath, site.site.url).toString();
@@ -154,6 +146,7 @@ const tocHeadings = headings
   section={section}
   title={title}
   description={description}
+  contentDescription={contentDescription}
   articleType={articleType}
   author={author}
   articleRoutePath={articleRoutePath}

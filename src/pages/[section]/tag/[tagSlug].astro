@@ -41,6 +41,22 @@ type SectionKey = (typeof validSections)[number];
 
 export const prerender = true;
 
+function getEntryPublishedAt(section: SectionKey, entry: ContentEntryMeta) {
+  const contentPath =
+    entry.filePath ?? `src/content/${section}/${entry.id}.mdx`;
+  const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
+    getGitTimestamps(contentPath);
+  const { createdAt, updatedAt } = resolveContentDates(entry.data, {
+    createdAt: gitCreatedAt,
+    updatedAt: gitUpdatedAt,
+  });
+  const publishedAt = createdAt ?? updatedAt;
+
+  return publishedAt && !Number.isNaN(publishedAt.getTime())
+    ? publishedAt
+    : null;
+}
+
 export async function getStaticPaths() {
   const paths = [];
   const sections = ["blog", "note", "project"] as const;
@@ -49,9 +65,22 @@ export async function getStaticPaths() {
     const entries = (await getCollection(section)).filter(
       isPublishedContentEntry,
     ) as ContentEntryMeta[];
+    const datedEntries = entries.filter((entry) => {
+      const contentPath =
+        entry.filePath ?? `src/content/${section}/${entry.id}.mdx`;
+      const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
+        getGitTimestamps(contentPath);
+      const { createdAt, updatedAt } = resolveContentDates(entry.data, {
+        createdAt: gitCreatedAt,
+        updatedAt: gitUpdatedAt,
+      });
+      const publishedAt = createdAt ?? updatedAt;
+
+      return Boolean(publishedAt && !Number.isNaN(publishedAt.getTime()));
+    });
     const tags = buildSectionTags(
       section,
-      entries.map((entry) => ({ id: entry.id, tags: entry.data.tags })),
+      datedEntries.map((entry) => ({ id: entry.id, tags: entry.data.tags })),
     );
 
     for (const tag of tags) {
@@ -72,9 +101,13 @@ const sectionKey = section as SectionKey;
 const collectionEntries = (await getCollection(sectionKey)).filter(
   isPublishedContentEntry,
 ) as ContentEntryMeta[];
+const datedEntries = collectionEntries.flatMap((entry) => {
+  const publishedAt = getEntryPublishedAt(sectionKey, entry);
+  return publishedAt ? [{ entry, publishedAt }] : [];
+});
 const taxonomyTags = buildSectionTags(
   sectionKey,
-  collectionEntries.map((entry) => ({ id: entry.id, tags: entry.data.tags })),
+  datedEntries.map(({ entry }) => ({ id: entry.id, tags: entry.data.tags })),
 );
 const activeTag = taxonomyTags.find((tag) => tag.slug === tagSlug);
 
@@ -82,23 +115,11 @@ if (!activeTag) {
   return new Response(null, { status: 404, statusText: "Not found" });
 }
 
-const articles = collectionEntries
-  .filter((entry) =>
+const articles = datedEntries
+  .filter(({ entry }) =>
     normalizeContentTags(entry.data.tags).some((tag) => tag.slug === tagSlug),
   )
-  .map((entry) => {
-    const contentPath =
-      entry.filePath ?? `src/content/${sectionKey}/${entry.id}.mdx`;
-    const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
-      getGitTimestamps(contentPath);
-    const { createdAt, updatedAt } = resolveContentDates(entry.data, {
-      createdAt: gitCreatedAt,
-      updatedAt: gitUpdatedAt,
-    });
-    const publishedAt = createdAt ?? updatedAt;
-
-    if (!publishedAt || Number.isNaN(publishedAt.getTime())) return null;
-
+  .map(({ entry, publishedAt }) => {
     const routeSlug = resolveContentSlug(entry.id, entry.data.routeSlug);
     return {
       createdAt: publishedAt,
@@ -108,7 +129,6 @@ const articles = collectionEntries
       year: getContentYear(publishedAt),
     } satisfies ArchiveArticleItem;
   })
-  .filter((article): article is ArchiveArticleItem => article !== null)
   .sort(
     (a, b) =>
       b.createdAt.getTime() - a.createdAt.getTime() ||
