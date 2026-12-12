@@ -1,6 +1,8 @@
 import type { APIRoute } from "astro";
 import { algoliaCrawlerVerification } from "../config/search";
 
+export const prerender = true;
+
 const getRobotsTxt = (sitemapURL: URL) =>
   `${algoliaCrawlerVerification ? `# Algolia-Crawler-Verif: ${algoliaCrawlerVerification}\n` : ""}User-agent: *
 Allow: /
