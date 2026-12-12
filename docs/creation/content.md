@@ -80,7 +80,7 @@ tags:
 
 ## Fixed Page Frontmatter
 
-For pages under `src/content/page/` (e.g. about, links):
+For pages under `src/content/page/` (e.g. `about.mdx`, `links.mdx`):
 
 ```md
 ---
@@ -88,10 +88,13 @@ title: About Me
 heading: About
 description: This page introduces me and this site.
 background: code-rain
+tocTitle: On this page
 ---
 ```
 
-`background` options: `code-rain`, `snow`, `constellation`.
+- `title` is **required** (non-empty string) for `page` entries.
+- `heading`, `description`, `createdAt`, `updatedAt`, `background`, and `tocTitle` are optional.
+- `background` options: `home` (homepage ambient background), `code-rain` (code rain background), `constellation` (constellation connection background), `content` (paper-style content background).
 
 ## Common Fields Reference
 
@@ -109,7 +112,7 @@ background: code-rain
 | published   | Set to `false` to hide as draft                             |
 | tags        | Optional list of tags used in article and tag navigation    |
 
-All frontmatter fields are optional. When omitted, the system falls back to file path, filename, content, or Git timestamps.
+For `blog`, `note`, and `project`, frontmatter fields are optional at the schema level (omitted fields fall back to file path, filename, body content, or Git timestamps), while `page` entries require `title`. To keep metadata clean, `pnpm audit:content` checks for recommended fields (`title` and `description` for `blog`, `title` for `note`, and `routeSlug`, `title`, and `description` for `project`).
 
 ## Special Syntax Rendering
 
@@ -155,11 +158,15 @@ Use the block-level `:video[title](url)` directive to embed a direct video URL, 
 
 The title is optional and becomes the figure caption. `poster` is only supported for direct video URLs. The directive must occupy its own line; playback is loaded after the reader activates it, so articles without video interaction do not request media or embedded players.
 
-## Static Resources
+## Article Images and Static Resources
 
-Local assets are placed under `public/` and referenced from the root path:
+Article body images should live alongside posts inside `src/content/`, not under `public/`:
 
-- Avatar: place at `public/avatar.svg`, reference as `/avatar.svg` in config
-- Article images: place under `public/figures/`, reference as `/figures/xxx.png`
-- Site icon: place at `public/site-icon.svg`, reference as `/site-icon.svg` in config
-- Reward QR codes: place under `public/reward/`, reference as `/reward/wechat.png` in config
+- **Article images**: place source images in an `images/` subdirectory next to the post (for example `src/content/blog/my-topic/images/cover.png`) and reference them with a relative path such as `![Alt text](./images/cover.png)`. At build time, Astro and `sharp` automatically compress them into WebP assets with intrinsic dimensions injected into `dist/`. Avoid spaces and parentheses in image filenames (Chinese filenames are supported); `pnpm audit:assets` warns when source images exceed 2 MB.
+
+Static files under `public/` are served as-is from the root path without build-time image compression:
+
+- **Avatar**: place at `public/avatar.svg` or `public/avatar.webp`, reference as `/avatar.svg` or `/avatar.webp` in `src/config/site.ts`
+- **Site icon**: place at `public/site-icon.svg`, reference as `/site-icon.svg` in `src/config/site.ts`
+- **Friend link avatars**: place under `public/friend-avatars/` (or `public/figures/`), reference as `/friend-avatars/xxx.webp` in `src/config/links.ts`
+- **Reward QR codes**: place under `public/reward/`, reference as `/reward/wechat.png` in `src/config/site.ts`

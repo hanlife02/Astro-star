@@ -10,12 +10,12 @@ order: 20
 
 ```text
 /
-├── public/                 # 静态资源、头像、站点图标、文章图片
+├── public/                 # 静态资源、头像、站点图标、赞赏二维码
 ├── scripts/                # 配置迁移、索引同步和构建辅助脚本
 ├── src/
 │   ├── components/         # 可复用组件
-│   ├── config/             # 站点、关于、友链和搜索的配置
-│   ├── content/            # blog / note / project 内容集合
+│   ├── config/             # 站点、社交链接、友链和搜索配置
+│   ├── content/            # blog / note / project / page 内容集合
 │   ├── layouts/            # 页面布局
 │   ├── pages/              # 路由页面和 API
 │   ├── scripts/            # 浏览器端交互脚本

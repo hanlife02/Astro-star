@@ -10,12 +10,12 @@ A clear structure saves you time getting oriented.
 
 ```text
 /
-├── public/                 # Static assets, avatars, site icons, article images
+├── public/                 # Static assets, avatars, site icons, reward QR codes
 ├── scripts/                # Config migration, index sync, and build helper scripts
 ├── src/
 │   ├── components/         # Reusable components
-│   ├── config/             # Site, about, friend links, and search configs
-│   ├── content/            # Blog / note / project content collections
+│   ├── config/             # Site, social links, friend links, and search configs
+│   ├── content/            # blog / note / project / page content collections
 │   ├── layouts/            # Page layouts
 │   ├── pages/              # Route pages and APIs
 │   ├── scripts/            # Client-side interaction scripts

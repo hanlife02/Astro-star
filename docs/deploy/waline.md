@@ -1,5 +1,5 @@
 ---
-order: 50
+order: 60
 ---
 
 # Waline Integration
@@ -10,10 +10,10 @@ You can refer to the [Waline Deployment Guide](https://waline.js.org/guide/deplo
 
 ## Set Up Secrets
 
-In [Deployment Process Step 5 -- Set Up Actions Secrets](./deploy#_5-设置-actions-secrets), add the following Secret:
+In [Deployment Process Step 5 -- Set Up Actions Secrets](./deploy#_5-set-up-actions-secrets), add the following Repository Secret:
 
-| Secrets                  | Description       |
-| ------------------------ | ----------------- |
-| PUBLIC_WALINE_SERVER_URL | Waline server URL |
+| Secret              | Description                                               |
+| ------------------- | --------------------------------------------------------- |
+| `WALINE_SERVER_URL` | Waline server URL (`PUBLIC_WALINE_SERVER_URL` also works) |
 
-Then rebuild and you're done.
+Then trigger a rebuild and deployment.
