@@ -1,7 +1,7 @@
 {
   "name": "Astro-star",
   "type": "module",
-  "version": "1.1.15",
+  "version": "1.2.0",
   "license": "MIT",
   "packageManager": "pnpm@11.15.1",
   "scripts": {
@@ -14,7 +14,7 @@
     "check": "pnpm run check:types && pnpm run format:check && pnpm run build && pnpm run audit:content && pnpm run audit:assets && pnpm run audit:deps",
     "check:types": "astro check",
     "verify": "pnpm check && pnpm test",
-    "test": "pnpm test:contact-links && pnpm test:content-tags && pnpm test:performance-policy && pnpm test:deployment-policy && pnpm test:audits && pnpm test:content-tags-output && pnpm test:fixed-page-metadata-output && pnpm test:home-activity-output && pnpm test:subscriptions && pnpm test:mdx-void-html && pnpm test:url-safety && pnpm test:config-roundtrip && pnpm test:waline-policy",
+    "test": "pnpm test:contact-links && pnpm test:content-tags && pnpm test:performance-policy && pnpm test:deployment-policy && pnpm test:audits && pnpm test:content-tags-output && pnpm test:fixed-page-metadata-output && pnpm test:home-activity-output && pnpm test:subscriptions && pnpm test:mdx-void-html && pnpm test:url-safety && pnpm test:config-roundtrip && pnpm test:waline-policy && pnpm test:live-data",
     "astro": "astro",
     "algolia:sync": "tsx scripts/sync-algolia-index.ts",
     "generate:signature": "tsx scripts/generate-signature-asset.ts",
@@ -37,7 +37,8 @@
     "test:mdx-void-html": "node --test scripts/mdx-void-html.test.mjs",
     "test:url-safety": "node --import tsx --test scripts/external-url-safety.test.ts",
     "test:config-roundtrip": "node --import tsx --test scripts/config-roundtrip.test.mjs",
-    "test:waline-policy": "node --import tsx --test scripts/waline-runtime-policy.test.ts"
+    "test:waline-policy": "node --import tsx --test scripts/waline-runtime-policy.test.ts",
+    "test:live-data": "node --import tsx --test scripts/live-data-and-prerender.test.ts"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",

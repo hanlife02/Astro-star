@@ -36,6 +36,63 @@ function renderSiteStats(root: HTMLElement, { views, likes }: WalineSiteStats) {
   if (likesElement) likesElement.textContent = likes.toLocaleString("en-US");
 }
 
+async function fetchAggregatedSiteStats(
+  signal: AbortSignal,
+): Promise<
+  | { status: "ok"; snapshot: WalineSiteStatsSnapshot }
+  | { status: "unconfigured" }
+  | { status: "fallback" }
+> {
+  try {
+    const response = await fetch("/api/site-stats.json", {
+      headers: { accept: "application/json" },
+      signal,
+    });
+    if (!response.ok || response.status === 204) {
+      return { status: "fallback" };
+    }
+
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.toLowerCase().includes("json")) {
+      return { status: "fallback" };
+    }
+
+    const payload =
+      (await response.json()) as Partial<WalineSiteStatsSnapshot> & {
+        configured?: boolean;
+      };
+    if (payload && payload.configured === false) {
+      return { status: "unconfigured" };
+    }
+
+    if (
+      payload &&
+      typeof payload.views === "number" &&
+      Number.isFinite(payload.views) &&
+      typeof payload.likes === "number" &&
+      Number.isFinite(payload.likes) &&
+      typeof payload.homeViews === "number" &&
+      Number.isFinite(payload.homeViews) &&
+      typeof payload.savedAt === "number" &&
+      Number.isFinite(payload.savedAt)
+    ) {
+      return {
+        status: "ok",
+        snapshot: {
+          views: payload.views,
+          likes: payload.likes,
+          homeViews: payload.homeViews,
+          savedAt: payload.savedAt,
+        },
+      };
+    }
+
+    return { status: "fallback" };
+  } catch {
+    return { status: "fallback" };
+  }
+}
+
 async function fetchSiteStats(
   root: HTMLElement,
   serverURL: string,
@@ -110,6 +167,14 @@ export async function initHomeShellSiteStats(
       // The pageview initializer reports write failures.
     },
   );
+
+  const aggregated = await fetchAggregatedSiteStats(signal);
+  if (signal.aborted) return;
+  if (aggregated.status === "ok") {
+    publish(aggregated.snapshot);
+    return;
+  }
+  if (aggregated.status === "unconfigured") return;
 
   const serverURL = await getConfiguredWalineServerURL();
   if (!serverURL || signal.aborted) return;
