@@ -6,8 +6,9 @@
 
 | 工具    | 版本                                    |
 | ------- | --------------------------------------- |
+| Astro   | 7.x（当前 `7.4.x`）                     |
 | Node.js | >= 22                                   |
-| pnpm    | 10.30.x（由 `packageManager` 字段锁定） |
+| pnpm    | 11.15.x（由 `packageManager` 字段锁定） |
 | Git     | 最新稳定版                              |
 
 ## 快速开始
@@ -31,7 +32,9 @@ pnpm dev
 pnpm dev              # 启动开发服务器
 pnpm build            # 构建生产产物
 pnpm preview          # 本地预览构建产物
-pnpm check            # Astro 类型检查
+pnpm check:types      # Astro / TypeScript 类型检查
+pnpm check            # 综合检查（类型检查 + 格式检查 + 构建 + 内容/资源/依赖审计）
+pnpm verify           # 全量验证（pnpm check + 自动化测试套件）
 pnpm format           # Prettier 格式化全部文件
 pnpm format:check     # 检查格式是否规范（不修改文件）
 pnpm config:extract   # 提取用户配置与内容
@@ -43,8 +46,8 @@ pnpm config:apply     # 从备份还原配置与内容
 ```
 src/
 ├── components/       # 可复用组件（纯展示，不含业务数据）
-├── config/           # 站点配置、社交链接与友链数据（site.ts, social.ts, links.ts）
-├── content/          # Content Collections（Markdown/MDX）
+├── config/           # 站点配置、社交链接、友链数据与搜索配置（site.ts, social.ts, links.ts, search.ts）
+├── content/          # Content Collections（Markdown/MDX，正文配图放文章同级 images/ 下以 ./images/ 引用）
 │   ├── blog/         # 长篇博客
 │   ├── note/         # 短篇笔记
 │   ├── project/      # 项目展示
@@ -78,10 +81,11 @@ src/
 
 本仓库遵守固定分支职责：
 
-- `main` 是主分支，也是模板分支。组件、样式、脚本、文档、依赖和通用模板能力都必须先在 `main` 修改。
-- `Ethan` 是用户分支，只用于维护个人站点的 `src/config/` 和 `src/content/`。
+- `main` 是主分支，也是模板分支。组件、样式、脚本、公开文档（`docs/`）、依赖和通用模板能力都必须先在 `main` 修改。
+- `Ethan` 是用户分支，默认只用于维护个人站点的 `src/config/`、`src/content/` 以及 `sync-main-to-ethan.yml` 保留的 `public/` 个人资源（`public/avatar.*`、`public/site-icon.svg`、`public/friend-avatars/`、`public/figures/`、`public/reward/`）。
 - 修改任何分支前，必须先从远端拉到最新；不能为了拉取而丢弃用户未提交的改动。
 - `main -> Ethan` 是正常合并方向；不要把 Ethan 的真实配置或内容合回 `main`。
+- 每次修复或迭代提交时，同步递增 `package.json` 的版本号（默认递增补丁版本 patch），并与对应修改放在同一提交中。
 
 ### 1. 内容与展示完全分离
 
@@ -146,12 +150,11 @@ refactor: extract article card into standalone component
    ```bash
    git checkout -b feat/your-feature
    ```
-2. 完成开发，确保以下检查通过：
+2. 完成开发，确保全量校验通过：
    ```bash
-   pnpm check            # 类型检查无报错
-   pnpm format:check     # 格式规范
-   pnpm build            # 构建成功
+   pnpm verify           # 包含类型检查、格式检查、构建、内容/资源/依赖审计及自动化测试
    ```
+   若同时修改了 `docs/` 下的 VitePress 用户文档，请额外在 `docs/` 目录运行 `pnpm --ignore-workspace lint && pnpm --ignore-workspace docs:build`。
 3. 推送分支并创建 PR，描述清楚改动内容和动机。
 4. 等待 Review，根据反馈迭代。
 
@@ -159,11 +162,11 @@ refactor: extract article card into standalone component
 
 - [ ] 组件不含硬编码内容
 - [ ] 样式在 `src/style/` 目录下
+- [ ] 正文配图存放在文章目录 `./images/` 下，未误放入 `public/`
 - [ ] 移动端 & 桌面端渲染正常
 - [ ] 亮色 & 暗色主题显示正确
-- [ ] `pnpm check` 通过
-- [ ] `pnpm format:check` 通过
-- [ ] `pnpm build` 成功
+- [ ] `pnpm verify` 全量通过（含 `check:types`、`format:check`、`build`、审计与测试）
+- [ ] `package.json` 版本号已按约定同步递增
 - [ ] Commit message 符合 Conventional Commits
 
 ## 需要帮助？

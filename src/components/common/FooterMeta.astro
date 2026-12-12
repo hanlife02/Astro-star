@@ -12,8 +12,9 @@ const { repoHref = site.site.footer.repoHref, separator = "|" } =
   Astro.props as Props;
 const currentYear = new Date().getFullYear();
 const copyrightYears = `${site.site.startYear}-${currentYear}`;
-const beianLinks = [site.site.beian.icp, site.site.beian.moe].filter(
-  (item) => item.text && item.href,
+const beianLinks = [site.site.beian?.icp, site.site.beian?.moe].filter(
+  (item): item is { text: string; href: string } =>
+    Boolean(item?.text && item?.href),
 );
 ---
 
