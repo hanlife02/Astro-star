@@ -80,7 +80,7 @@ tags:
 
 ## 固定页面 frontmatter
 
-用于 `src/content/page/` 下的页面（如 about、links）：
+用于 `src/content/page/` 下的页面（如 `about.mdx`、`links.mdx`）：
 
 ```md
 ---
@@ -88,10 +88,13 @@ title: About Me
 heading: About
 description: This page introduces me and this site.
 background: code-rain
+tocTitle: 本页目录
 ---
 ```
 
-`background` 可选值：`code-rain`（代码雨）、`snow`（雪花）、`constellation`（星座连线）。
+- `page` 集合中的 `title` 为**必填字段**（非空字符串）。
+- `heading`、`description`、`createdAt`、`updatedAt`、`background`、`tocTitle` 均为可选字段。
+- `background` 可选值：`home`（首页雪花背景）、`code-rain`（代码雨背景）、`constellation`（星座连线背景）、`content`（文章纸张背景）。
 
 ## 常用字段说明
 
@@ -109,7 +112,7 @@ background: code-rain
 | published   | 设为 `false` 时作为草稿隐藏                   |
 | tags        | 可选的标签列表，用于文章和标签导航            |
 
-Frontmatter 字段均可省略，省略后会使用文件路径、文件名、正文内容或 Git 时间等信息作为兜底。
+在 Schema 校验层面，`blog`、`note` 和 `project` 的 frontmatter 字段均可省略（省略后会使用文件路径、文件名、正文内容或 Git 时间兜底），而 `page` 集合必须提供 `title`。为保持元数据规范，`pnpm audit:content` 会审计推荐填写的字段（`blog` 推荐 `title` 与 `description`；`note` 推荐 `title`；`project` 推荐 `routeSlug`、`title` 与 `description`）。
 
 ## 特殊语法渲染
 
@@ -155,11 +158,15 @@ Frontmatter 字段均可省略，省略后会使用文件路径、文件名、�
 
 方括号中的标题可省略，存在时会渲染为视频说明。`poster` 仅支持直链视频。指令必须独占一行；视频在读者主动点击后才加载，因此没有播放操作的文章不会请求视频文件或嵌入播放器。
 
-## 静态资源
+## 正文配图与静态资源
 
-本地资源放在 `public/` 下，引用时从根路径开始：
+文章正文配图应跟随文章存放在 `src/content/` 内，不要放入 `public/`：
 
-- 头像：放在 `public/avatar.svg`，配置中写 `/avatar.svg`
-- 文章图片：放在 `public/figures/`，引用时写 `/figures/xxx.png`
-- 站点图标：放在 `public/site-icon.svg`，配置中写 `/site-icon.svg`
-- 赞赏二维码：放在 `public/reward/`，配置中写 `/reward/wechat.png`
+- **文章正文图片**：原图放在文章所在目录下的 `images/` 子目录中（例如 `src/content/blog/my-topic/images/cover.png`），正文中通过相对路径 `![图片说明](./images/cover.png)` 引用。构建时 Astro 会调用 `sharp` 自动压缩为 WebP 并注入宽高属性；图片文件名请避免空格和括号（支持中文），单张原图超过 2 MB 时 `pnpm audit:assets` 会给出提醒。
+
+`public/` 下的静态资源会从根路径原样直出，不经过构建期图片压缩：
+
+- **个人头像**：放在 `public/avatar.svg` 或 `public/avatar.webp`，在 `src/config/site.ts` 中写 `/avatar.svg` 或 `/avatar.webp`
+- **站点图标**：放在 `public/site-icon.svg`，在 `src/config/site.ts` 中写 `/site-icon.svg`
+- **友链头像**：放在 `public/friend-avatars/`（或 `public/figures/`），在 `src/config/links.ts` 中写 `/friend-avatars/xxx.webp`
+- **赞赏二维码**：放在 `public/reward/`，在 `src/config/site.ts` 中写 `/reward/wechat.png`
