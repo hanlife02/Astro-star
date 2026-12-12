@@ -76,6 +76,10 @@ function setupSearchDom(t, { theme = "light" } = {}) {
       return this.attributes.has(name);
     }
 
+    removeAttribute(name) {
+      this.attributes.delete(name);
+    }
+
     append(...nodes) {
       for (const node of nodes) {
         node.parentNode = this;

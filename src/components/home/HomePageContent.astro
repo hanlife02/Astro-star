@@ -313,10 +313,7 @@ function isExternalLink(href: string) {
             </h2>
           </header>
           {block.groups.length > 0 ? (
-            <div
-              class="latest-articles-groups"
-              aria-label={`${block.title} timeline`}
-            >
+            <div class="latest-articles-groups">
               {block.groups.map((group) => (
                 <section
                   class="latest-articles-group"
