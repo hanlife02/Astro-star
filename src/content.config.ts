@@ -14,9 +14,41 @@ const baseContentSchema = z.looseObject({
   type: z.string().optional(),
 });
 
-const projectSchema = baseContentSchema.extend({
-  projectUrl: z.string().optional(),
-  docUrl: z.string().optional(),
+function isAllowedProjectLink(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+
+  if (trimmed.startsWith("/")) {
+    return !trimmed.startsWith("//") && !trimmed.startsWith("/\\");
+  }
+
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return false;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      Boolean(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+const optionalProjectLinkSchema = z
+  .string()
+  .refine(isAllowedProjectLink, {
+    message:
+      "Project links must use http://, https://, or a root-relative / path.",
+  })
+  .optional();
+
+export const projectSchema = baseContentSchema.extend({
+  projectUrl: optionalProjectLinkSchema,
+  docUrl: optionalProjectLinkSchema,
 });
 
 const pageSchema = z.object({
