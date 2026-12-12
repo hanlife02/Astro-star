@@ -6,9 +6,9 @@
 
 **An open-source Astro theme that brings blogs, notes, projects, comments, and friend links into one personal site.**
 
-[![Astro](https://img.shields.io/badge/Astro-6.x-ff5d01?style=flat-square&logo=astro&logoColor=white)](https://astro.build)
+[![Astro](https://img.shields.io/badge/Astro-7.x-ff5d01?style=flat-square&logo=astro&logoColor=white)](https://astro.build)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
-[![pnpm](https://img.shields.io/badge/pnpm-10.30.x-f69220?style=flat-square&logo=pnpm&logoColor=white)](https://pnpm.io)
+[![pnpm](https://img.shields.io/badge/pnpm-11.15.x-f69220?style=flat-square&logo=pnpm&logoColor=white)](https://pnpm.io)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](./LICENSE)
 [![PRs](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)](./CONTRIBUTING.md)
 
@@ -39,7 +39,7 @@ English · [简体中文](./README-zh-CN.md)
 
 ```text
 /
-├── public/                 # Static assets, avatars, site icon, article images
+├── public/                 # Static assets, avatars, site icon, reward QR codes
 ├── scripts/                # Config migration, index sync, and build helpers
 ├── src/
 │   ├── components/         # Reusable components
@@ -74,13 +74,13 @@ See [Introduction and Deployment of Astro-star](https://hanlife02.com/project/as
 
 Small contributions are welcome. A clear Issue, a mobile screenshot, a reproducible bug, a more ergonomic component, or a short setup note can all make this theme easier to maintain and reuse.
 
-Before opening a PR, it is recommended to run:
+Before opening a PR, run the full verification suite:
 
 ```bash
-pnpm check
-pnpm format:check
-pnpm build
+pnpm verify
 ```
+
+`pnpm check:types` runs Astro/TypeScript type checking, `pnpm check` runs type checking, Prettier format verification, a production build, and content/asset/dependency audits, and `pnpm verify` runs `pnpm check` together with the automated test suite.
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for the core rules. The most important ones are: do not hard-code business content in components, keep styles in `src/style/`, build mobile-first, and never commit secrets.
 
