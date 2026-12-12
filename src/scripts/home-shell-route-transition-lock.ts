@@ -62,13 +62,25 @@ export function initHomeShellRouteTransitionLock() {
   const updatePanelTransitionState = (
     targetLink?: HTMLAnchorElement | HTMLAreaElement | null,
   ) => {
-    const targetUrl = targetLink
-      ? new URL(targetLink.href, window.location.href)
-      : undefined;
+    let targetUrl: URL | undefined;
+    if (targetLink) {
+      try {
+        targetUrl = new URL(targetLink.href, window.location.href);
+      } catch {
+        targetUrl = undefined;
+      }
+    }
+
+    let currentUrl: URL | undefined;
+    try {
+      currentUrl = new URL(window.location.href);
+    } catch {
+      currentUrl = undefined;
+    }
 
     if (
       window.scrollY > PANEL_TRANSITION_SCROLL_THRESHOLD_PX ||
-      isLinksRoute(new URL(window.location.href)) ||
+      (currentUrl && isLinksRoute(currentUrl)) ||
       (targetUrl && isLinksRoute(targetUrl))
     ) {
       document.documentElement.dataset.disablePanelTransition = "true";
@@ -104,7 +116,12 @@ export function initHomeShellRouteTransitionLock() {
     const linkTarget = link instanceof HTMLElement ? link.target : "";
     if (linkTarget && linkTarget !== "_self") return null;
 
-    const url = new URL(link.href, window.location.href);
+    let url: URL;
+    try {
+      url = new URL(link.href, window.location.href);
+    } catch {
+      return null;
+    }
     if (url.origin !== window.location.origin) return null;
     if (
       url.pathname === window.location.pathname &&
