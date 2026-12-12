@@ -3,7 +3,11 @@ import { site } from "../../config/site";
 import { resolveContentSlug } from "../../utils/content-slug";
 import { resolveContentTitle } from "../../utils/content-title";
 import { isPublishedContentEntry } from "../../utils/content-visibility";
-import { deliverQueuedMessage } from "./notifications";
+import {
+  createSmtpTransport,
+  deliverQueuedMessage,
+  type SmtpTransport,
+} from "./notifications";
 import { getSubscriptionSettings, type Channel } from "./settings";
 import { getSubscriptionStore, type PublishedPost } from "./store";
 
@@ -15,9 +19,12 @@ async function listPublishedPosts() {
       return entries.flatMap((entry): PublishedPost[] => {
         const slug = resolveContentSlug(entry.id, entry.data.routeSlug);
         if (!slug) return [];
+        const id = `${section}/${slug}`;
+        const legacyId = `${section}/${entry.id}`;
         return [
           {
-            id: `${section}/${entry.id}`,
+            id,
+            ...(legacyId !== id ? { legacyIds: [legacyId] } : {}),
             title: resolveContentTitle(entry.id, entry.data.title),
             url: new URL(`/${section}/${slug}/`, site.site.url).href,
           },
@@ -38,9 +45,17 @@ export async function deliverPublications() {
 
   const store = getSubscriptionStore();
   store.recordPublications(await listPublishedPosts());
-  for (let index = 0; index < 25; index++) {
-    const delivery = store.claimDelivery(channels);
-    if (!delivery) break;
-    await deliverQueuedMessage(settings, store, delivery);
+  let smtpTransport: SmtpTransport | undefined;
+  const getSmtpTransport = settings.smtp
+    ? () => (smtpTransport ??= createSmtpTransport(settings.smtp!))
+    : undefined;
+  try {
+    for (let index = 0; index < 25; index++) {
+      const delivery = store.claimDelivery(channels);
+      if (!delivery) break;
+      await deliverQueuedMessage(settings, store, delivery, getSmtpTransport);
+    }
+  } finally {
+    smtpTransport?.close?.();
   }
 }
