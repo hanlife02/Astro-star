@@ -67,6 +67,44 @@ export function activateVideoPlayer(frame: VideoFrame) {
   frame.dataset.videoState = "ready";
 }
 
+export function deactivateVideoPlayer(frame: VideoFrame) {
+  const media = getVideoMedia(frame);
+  if (!media) return;
+
+  const hasSrc =
+    typeof media.hasAttribute === "function"
+      ? media.hasAttribute("src")
+      : media.getAttribute("src") !== null;
+
+  if (media.tagName.toLowerCase() === "video") {
+    const video = media as HTMLVideoElement;
+    if (
+      typeof document !== "undefined" &&
+      document.pictureInPictureElement === video &&
+      typeof document.exitPictureInPicture === "function"
+    ) {
+      try {
+        void Promise.resolve(document.exitPictureInPicture()).catch(() => {});
+      } catch {
+        // Ignore PiP teardown errors during route transitions.
+      }
+    }
+    video.pause?.();
+    if (hasSrc) {
+      video.removeAttribute?.("src");
+      video.load?.();
+    }
+  } else if (hasSrc) {
+    media.removeAttribute?.("src");
+  }
+
+  if (hasSrc) {
+    const button = getVideoButton(frame);
+    if (button) button.hidden = false;
+    delete frame.dataset.videoState;
+  }
+}
+
 export function initHomeShellContentVideo() {
   const browserWindow = window as ContentVideoWindow;
   browserWindow.__homeShellContentVideoCleanup?.();
@@ -80,7 +118,10 @@ export function initHomeShellContentVideo() {
   }
 
   const controller = new AbortController();
-  browserWindow.__homeShellContentVideoCleanup = () => controller.abort();
+  browserWindow.__homeShellContentVideoCleanup = () => {
+    controller.abort();
+    frames.forEach(deactivateVideoPlayer);
+  };
 
   frames.forEach((frame) => {
     const media = getVideoMedia(frame);
