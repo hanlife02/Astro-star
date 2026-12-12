@@ -1,5 +1,6 @@
 ---
 import type { ContentTag } from "../../utils/content-tags";
+import { normalizeWalinePagePath } from "../../utils/waline-page-path";
 
 interface Props {
   ariaLabel?: string;
@@ -22,6 +23,7 @@ const {
   wordCount,
   tags = [],
 } = Astro.props as Props;
+const walinePath = normalizeWalinePagePath(routePath);
 ---
 
 <div class="article-content-meta" aria-label={ariaLabel}>
@@ -49,7 +51,7 @@ const {
     <span class="article-content-meta-label">Comments</span>{" "}
     <span
       class="article-content-meta-value waline-comment-count"
-      data-path={routePath}
+      data-path={walinePath}
       data-server-url={walineServerURL}
     >
       —
@@ -58,7 +60,7 @@ const {
     <span class="article-content-meta-label">Views</span>{" "}
     <span
       class="article-content-meta-value waline-pageview-count"
-      data-path={routePath}
+      data-path={walinePath}
       data-server-url={walineServerURL}
     >
       —

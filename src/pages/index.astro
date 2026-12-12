@@ -166,7 +166,9 @@ const viewPaths = [
 ];
 const walinePaths = {
   viewPaths,
-  articlePaths: activityEntries.map((entry) => entry.href),
+  articlePaths: activityEntries.map((entry) =>
+    normalizeWalinePagePath(entry.href),
+  ),
 };
 const walineStats = import.meta.env.PROD
   ? await loadHomeSiteStatsSnapshot(site.site.url, walinePaths)
