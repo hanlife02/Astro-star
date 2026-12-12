@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,7 +10,52 @@ import type Mail from "nodemailer/lib/mailer";
 import { site } from "../src/config/site";
 import { POST } from "../src/pages/api/subscriptions/preferences";
 import { POST as telegramWebhook } from "../src/pages/api/subscriptions/telegram";
-import { openSubscriptionStore } from "../src/server/subscriptions/store";
+import { sendSubscriptionMessage } from "../src/server/subscriptions/notifications";
+import { getSubscriptionSettings } from "../src/server/subscriptions/settings";
+import {
+  getSubscriptionStore,
+  openSubscriptionStore,
+  resetSubscriptionStore,
+} from "../src/server/subscriptions/store";
+
+interface MockContentEntry {
+  id: string;
+  data: {
+    routeSlug?: string;
+    title?: string;
+    published?: boolean;
+  };
+}
+
+let mockCollections: Record<"blog" | "note" | "project", MockContentEntry[]> = {
+  blog: [],
+  note: [],
+  project: [],
+};
+
+(
+  globalThis as typeof globalThis & {
+    __mockGetCollection?: (
+      section: "blog" | "note" | "project",
+      filter?: (entry: MockContentEntry) => boolean,
+    ) => Promise<MockContentEntry[]>;
+  }
+).__mockGetCollection = async (section, filter) => {
+  const entries = mockCollections[section] ?? [];
+  return filter ? entries.filter(filter) : entries;
+};
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "astro:content") {
+      return {
+        shortCircuit: true,
+        url: "data:text/javascript,export const getCollection = (...args) => globalThis.__mockGetCollection(...args);",
+      };
+    }
+    return nextResolve(specifier, context);
+  },
+});
 
 const minute = 60_000;
 const oldPost = {
@@ -24,6 +70,7 @@ const newPost = {
 };
 
 function configure(t: TestContext, env: Record<string, string>) {
+  resetSubscriptionStore();
   for (const [key, value] of Object.entries(env)) {
     const before = process.env[key];
     process.env[key] = value;
@@ -605,4 +652,237 @@ test("transient confirmation send failures return 503 and roll back the cooldown
     20 * minute + 1,
   )!;
   assert.notEqual(third.token, first.token);
+});
+
+test("legacy path-based publication IDs migrate to canonical route IDs without duplicate deliveries", (t) => {
+  const store = openSubscriptionStore(":memory:");
+  t.after(() => store.close());
+
+  const firstReader = store.requestConfirmation(
+    "email",
+    "reader1@example.com",
+    0,
+  )!;
+  const secondReader = store.requestConfirmation(
+    "email",
+    "reader2@example.com",
+    0,
+  )!;
+  assert.equal(store.confirmSubscription(firstReader.token, 1), true);
+  assert.equal(store.confirmSubscription(secondReader.token, 1), true);
+  store.completeDelivery(store.claimReceipt(firstReader.token, 1)!);
+  store.completeDelivery(store.claimReceipt(secondReader.token, 1)!);
+
+  // Baseline recorded with legacy v1.1.2 `${section}/${entry.id}` identifiers.
+  store.recordPublications(
+    [
+      {
+        id: "blog/2025/hello",
+        title: "Hello",
+        url: "https://example.com/blog/hello/",
+      },
+      {
+        id: "blog/2025/simultaneous-move",
+        title: "Simultaneous Move",
+        url: "https://example.com/blog/simultaneous-move/",
+      },
+    ],
+    2,
+  );
+
+  // One post published under legacy IDs with one completed delivery and one retry in flight.
+  store.recordPublications(
+    [
+      {
+        id: "blog/2025/hello",
+        title: "Hello",
+        url: "https://example.com/blog/hello/",
+      },
+      {
+        id: "blog/2025/simultaneous-move",
+        title: "Simultaneous Move",
+        url: "https://example.com/blog/simultaneous-move/",
+      },
+      {
+        id: "blog/2025/in-flight",
+        title: "In Flight",
+        url: "https://example.com/blog/in-flight/",
+      },
+    ],
+    3,
+  );
+  const completedJob = store.claimDelivery(["email"], 3)!;
+  store.completeDelivery(completedJob);
+  const retryingJob = store.claimDelivery(["email"], 3)!;
+  assert.equal(store.retryDelivery(retryingJob, 3), true);
+  assert.equal(store.claimDelivery(["email"], 3), undefined);
+
+  // Upgrade to canonical `${section}/${slug}` IDs (including moving directories).
+  store.recordPublications(
+    [
+      {
+        id: "blog/hello",
+        legacyIds: ["blog/2025/hello"],
+        title: "Hello",
+        url: "https://example.com/blog/hello/",
+      },
+      {
+        id: "blog/simultaneous-move",
+        legacyIds: ["blog/archive/simultaneous-move"],
+        title: "Simultaneous Move",
+        url: "https://example.com/blog/simultaneous-move/",
+      },
+      {
+        id: "blog/in-flight",
+        legacyIds: ["blog/archive/in-flight"],
+        title: "In Flight",
+        url: "https://example.com/blog/in-flight/",
+      },
+    ],
+    4,
+  );
+
+  // No duplicate deliveries are enqueued for any already-published post.
+  assert.equal(store.claimDelivery(["email"], 4), undefined);
+
+  // The in-flight retry delivery survived foreign-key migration and remains claimable when due.
+  const migratedRetry = store.claimDelivery(["email"], 3 + 2 * minute)!;
+  assert.equal(migratedRetry.kind, "publication");
+  assert.equal(migratedRetry.url, "https://example.com/blog/in-flight/");
+  assert.equal(migratedRetry.attempts, 1);
+  store.completeDelivery(migratedRetry);
+
+  // Subsequent directory reorganizations keeping the same canonical ID also stay silent.
+  store.recordPublications(
+    [
+      {
+        id: "blog/hello",
+        legacyIds: ["blog/notes/2026/hello"],
+        title: "Hello",
+        url: "https://example.com/blog/hello/",
+      },
+      {
+        id: "blog/simultaneous-move",
+        legacyIds: ["blog/2026/simultaneous-move"],
+        title: "Simultaneous Move",
+        url: "https://example.com/blog/simultaneous-move/",
+      },
+      {
+        id: "blog/in-flight",
+        legacyIds: ["blog/2026/in-flight"],
+        title: "In Flight",
+        url: "https://example.com/blog/in-flight/",
+      },
+    ],
+    10 * minute,
+  );
+  assert.equal(store.claimDelivery(["email"], 10 * minute), undefined);
+});
+
+test("worker batch delivery reuses one pooled SMTP transport, closes it after the batch, and ignores moved folders", async (t) => {
+  configure(t, {
+    SUBSCRIPTIONS_DB_PATH: ":memory:",
+    SUBSCRIPTIONS_SMTP_HOST: "smtp.example.com",
+    SUBSCRIPTIONS_SMTP_FROM: "test@example.com",
+  });
+  const { deliverPublications } =
+    await import("../src/server/subscriptions/worker");
+  const store = getSubscriptionStore();
+
+  const firstReader = store.requestConfirmation("email", "batch1@example.com")!;
+  const secondReader = store.requestConfirmation(
+    "email",
+    "batch2@example.com",
+  )!;
+  assert.equal(store.confirmSubscription(firstReader.token), true);
+  assert.equal(store.confirmSubscription(secondReader.token), true);
+  // Drain one receipt and leave one receipt queued so the batch delivers both receipt + publications.
+  store.completeDelivery(store.claimReceipt(firstReader.token)!);
+  t.after(() => {
+    mockCollections = { blog: [], note: [], project: [] };
+    store.unsubscribe(firstReader.token);
+    store.unsubscribe(secondReader.token);
+  });
+
+  let createTransportCalls = 0;
+  let closeCalls = 0;
+  const transportOptions: unknown[] = [];
+  const sentEmails: Mail.Options[] = [];
+  t.mock.method(nodemailer, "createTransport", (options: unknown) => {
+    createTransportCalls++;
+    transportOptions.push(options);
+    return {
+      async sendMail(message: Mail.Options) {
+        sentEmails.push(message);
+      },
+      close() {
+        closeCalls++;
+      },
+    };
+  });
+
+  // Baseline tick: delivers only the 1 remaining queued receipt using 1 transport + 1 close.
+  mockCollections = {
+    blog: [{ id: "2025/hello", data: { title: "Hello", published: true } }],
+    note: [],
+    project: [],
+  };
+  await deliverPublications();
+  assert.equal(createTransportCalls, 1);
+  assert.equal(closeCalls, 1);
+  assert.equal(sentEmails.length, 1);
+  assert.equal(sentEmails[0].subject, "Successfully Subscribed");
+
+  // Moving `2025/hello` to `archive/hello` without new posts triggers zero emails and zero transports.
+  mockCollections = {
+    blog: [{ id: "archive/hello", data: { title: "Hello", published: true } }],
+    note: [],
+    project: [],
+  };
+  await deliverPublications();
+  assert.equal(createTransportCalls, 1);
+  assert.equal(closeCalls, 1);
+  assert.equal(sentEmails.length, 1);
+
+  // Publishing a new post alongside the moved post sends 2 emails over 1 shared transport and closes it once.
+  mockCollections = {
+    blog: [
+      { id: "2026/archive/hello", data: { title: "Hello", published: true } },
+      { id: "2026/fresh-post", data: { title: "Fresh Post", published: true } },
+    ],
+    note: [],
+    project: [],
+  };
+  await deliverPublications();
+  assert.equal(createTransportCalls, 2);
+  assert.equal(closeCalls, 2);
+  assert.equal(sentEmails.length, 3);
+  assert.deepEqual(
+    sentEmails.slice(1).map((mail) => mail.subject),
+    ["Fresh Post", "Fresh Post"],
+  );
+  assert.match(String(sentEmails[1].text), /\/blog\/fresh-post\//);
+  assert.equal(
+    (transportOptions[1] as { pool?: boolean; maxConnections?: number }).pool,
+    true,
+  );
+  assert.equal(
+    (transportOptions[1] as { pool?: boolean; maxConnections?: number })
+      .maxConnections,
+    1,
+  );
+
+  // One-off messages without a pre-created batch transport create and close their own transport.
+  await sendSubscriptionMessage(
+    getSubscriptionSettings(),
+    "email",
+    "single@example.com",
+    {
+      title: "One-off",
+      body: "Direct email",
+      url: "https://example.com/",
+    },
+  );
+  assert.equal(createTransportCalls, 3);
+  assert.equal(closeCalls, 3);
 });
