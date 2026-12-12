@@ -1,20 +1,35 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parse as parseYaml } from "yaml";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CONTENT_DIR = join(ROOT, "src", "content");
-const CONTENT_SECTIONS = ["blog", "note", "project"] as const;
-const REQUIRED_FIELDS_BY_SECTION = {
+
+export const CONTENT_SECTIONS = ["blog", "note", "project", "page"] as const;
+export const REQUIRED_FIELDS_BY_SECTION = {
   blog: ["title", "description"],
   note: ["title"],
   project: ["routeSlug", "title", "description"],
+  page: ["title"],
 } as const;
+export const VALID_PAGE_BACKGROUNDS = new Set([
+  "home",
+  "code-rain",
+  "constellation",
+  "content",
+]);
 
-type Section = (typeof CONTENT_SECTIONS)[number];
+export type Section = (typeof CONTENT_SECTIONS)[number];
+
+export interface ContentAuditFinding {
+  file: string;
+  issues: string[];
+}
 
 function walk(dir: string) {
   const files: string[] = [];
+  if (!existsSync(dir)) return files;
 
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const fullPath = join(dir, entry.name);
@@ -29,59 +44,124 @@ function walk(dir: string) {
   return files;
 }
 
-function parseFrontmatter(source: string) {
-  const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---\s*/);
-  const frontmatter = new Map<string, string>();
+export function parseFrontmatter(source: string): Record<string, unknown> {
+  const normalized = source.replace(/^\uFEFF/, "");
+  const match = normalized.match(
+    /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/,
+  );
 
-  if (!match) return frontmatter;
-
-  for (const line of match[1].split(/\r?\n/)) {
-    if (!line.trim() || line.trimStart().startsWith("#") || /^\s/.test(line)) {
-      continue;
-    }
-
-    const separatorIndex = line.indexOf(":");
-    if (separatorIndex < 1) continue;
-
-    const key = line.slice(0, separatorIndex).trim();
-    const value = line.slice(separatorIndex + 1).trim();
-    frontmatter.set(key, value.replace(/^(['"])(.*)\1$/, "$2"));
+  if (!match) {
+    return {};
   }
 
-  return frontmatter;
+  const parsed = parseYaml(match[1] ?? "");
+  if (parsed === null || parsed === undefined) {
+    return {};
+  }
+
+  if (typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new TypeError("Frontmatter must be a YAML mapping.");
+  }
+
+  return parsed as Record<string, unknown>;
 }
 
-function isValidDate(value: string | undefined) {
-  if (!value) return false;
-  return !Number.isNaN(new Date(value).getTime());
+function hasRequiredFieldValue(field: string, value: unknown): boolean {
+  if (field === "routeSlug" && typeof value === "number") {
+    return Number.isFinite(value);
+  }
+
+  return typeof value === "string" && value.trim().length > 0;
 }
 
-function auditFile(section: Section, filePath: string) {
-  const source = readFileSync(filePath, "utf8");
-  const frontmatter = parseFrontmatter(source);
+export function isValidDate(value: unknown): boolean {
+  if (value instanceof Date) {
+    return !Number.isNaN(value.getTime());
+  }
+
+  if (typeof value !== "string") {
+    return false;
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+
+  const ymdMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/);
+  if (ymdMatch) {
+    const year = Number(ymdMatch[1]);
+    const month = Number(ymdMatch[2]);
+    const day = Number(ymdMatch[3]);
+    const utcCheck = new Date(Date.UTC(year, month - 1, day));
+    if (
+      utcCheck.getUTCFullYear() !== year ||
+      utcCheck.getUTCMonth() !== month - 1 ||
+      utcCheck.getUTCDate() !== day
+    ) {
+      return false;
+    }
+  }
+
+  return !Number.isNaN(new Date(trimmed).getTime());
+}
+
+export function auditContentSource(section: Section, source: string): string[] {
+  let frontmatter: Record<string, unknown>;
+  try {
+    frontmatter = parseFrontmatter(source);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return [`invalid frontmatter: ${reason}`];
+  }
+
   const issues: string[] = [];
+  const isDraft = section !== "page" && frontmatter.published === false;
 
-  for (const field of REQUIRED_FIELDS_BY_SECTION[section]) {
-    if (!frontmatter.get(field)?.trim()) {
-      issues.push(`missing ${field}`);
+  if (!isDraft) {
+    for (const field of REQUIRED_FIELDS_BY_SECTION[section]) {
+      if (!hasRequiredFieldValue(field, frontmatter[field])) {
+        issues.push(`missing ${field}`);
+      }
     }
   }
 
-  for (const field of ["createdAt", "updatedAt"]) {
-    const value = frontmatter.get(field)?.trim();
-    if (value && !isValidDate(value)) {
-      issues.push(`invalid ${field}: ${value}`);
+  if (
+    section === "page" &&
+    frontmatter.background !== undefined &&
+    frontmatter.background !== null
+  ) {
+    if (
+      typeof frontmatter.background !== "string" ||
+      !VALID_PAGE_BACKGROUNDS.has(frontmatter.background)
+    ) {
+      issues.push(`invalid background: ${String(frontmatter.background)}`);
+    }
+  }
+
+  for (const field of ["createdAt", "updatedAt"] as const) {
+    const value = frontmatter[field];
+    if (value !== undefined && value !== null && !isValidDate(value)) {
+      issues.push(`invalid ${field}: ${String(value)}`);
     }
   }
 
   return issues;
 }
 
-function main() {
-  const findings: { file: string; issues: string[] }[] = [];
+export function auditFile(section: Section, filePath: string): string[] {
+  const source = readFileSync(filePath, "utf8");
+  return auditContentSource(section, source);
+}
+
+export function auditContentDirectory(
+  contentDir = CONTENT_DIR,
+  rootDir = ROOT,
+): ContentAuditFinding[] {
+  const findings: ContentAuditFinding[] = [];
 
   for (const section of CONTENT_SECTIONS) {
-    const sectionDir = join(CONTENT_DIR, section);
+    const sectionDir = join(contentDir, section);
     if (!existsSync(sectionDir)) continue;
 
     for (const filePath of walk(sectionDir)) {
@@ -89,21 +169,42 @@ function main() {
       if (issues.length === 0) continue;
 
       findings.push({
-        file: relative(ROOT, filePath).replace(/\\/g, "/"),
+        file: relative(rootDir, filePath).replace(/\\/g, "/"),
         issues,
       });
     }
   }
 
-  if (findings.length === 0) {
-    console.log("Content audit: no metadata issues found.");
-    return;
-  }
-
-  console.log(`Content audit: ${findings.length} files need metadata cleanup.`);
-  findings.forEach((finding) => {
-    console.log(`${finding.file}: ${finding.issues.join(", ")}`);
-  });
+  return findings;
 }
 
-main();
+export function main(options?: {
+  contentDir?: string;
+  rootDir?: string;
+  log?: (message: string) => void;
+}) {
+  const rootDir = options?.rootDir ?? ROOT;
+  const contentDir = options?.contentDir ?? join(rootDir, "src", "content");
+  const log = options?.log ?? console.log;
+  const findings = auditContentDirectory(contentDir, rootDir);
+
+  if (findings.length === 0) {
+    log("Content audit: no metadata issues found.");
+    return findings;
+  }
+
+  process.exitCode = 1;
+  log(`Content audit: ${findings.length} files need metadata cleanup.`);
+  findings.forEach((finding) => {
+    log(`${finding.file}: ${finding.issues.join(", ")}`);
+  });
+
+  return findings;
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  main();
+}
