@@ -51,6 +51,28 @@ interface LatestTimelineGroup {
   articles: LatestArticleItem[];
 }
 
+function resolveEntryPublishDates(
+  entry:
+    | (typeof latestBlogEntries)[number]
+    | (typeof latestNoteEntries)[number]
+    | (typeof projectEntries)[number],
+  section: "blog" | "note" | "project",
+) {
+  const contentPath =
+    entry.filePath ?? `src/content/${section}/${entry.id}.mdx`;
+  const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
+    getGitTimestamps(contentPath);
+  const { createdAt, updatedAt } = resolveContentDates(entry.data, {
+    createdAt: gitCreatedAt,
+    updatedAt: gitUpdatedAt,
+  });
+  const pubDate = createdAt ?? updatedAt;
+
+  if (!pubDate || Number.isNaN(pubDate.getTime())) return null;
+
+  return { createdAt, updatedAt, pubDate };
+}
+
 function buildLatestArticles(
   entries:
     | Awaited<typeof latestBlogEntries>
@@ -63,17 +85,11 @@ function buildLatestArticles(
   for (const entry of entries) {
     const title = resolveContentTitle(entry.id, entry.data.title);
     const slug = resolveContentSlug(entry.id, entry.data.routeSlug);
-    const contentPath =
-      entry.filePath ?? `src/content/${section}/${entry.id}.mdx`;
-    const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
-      getGitTimestamps(contentPath);
-    const { createdAt, updatedAt } = resolveContentDates(entry.data, {
-      createdAt: gitCreatedAt,
-      updatedAt: gitUpdatedAt,
-    });
-    const pubDate = createdAt ?? updatedAt;
+    const dates = resolveEntryPublishDates(entry, section);
 
-    if (!slug || !pubDate || Number.isNaN(pubDate.getTime())) continue;
+    if (!slug || !dates) continue;
+
+    const { createdAt, updatedAt, pubDate } = dates;
 
     articles.push({
       title,

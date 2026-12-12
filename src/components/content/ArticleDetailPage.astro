@@ -23,6 +23,7 @@ interface Props {
   section: string;
   title: string;
   description?: string;
+  contentDescription?: string;
   articleType: string;
   author: string;
   articleRoutePath: string;
@@ -49,6 +50,7 @@ const {
   section,
   title,
   description = "",
+  contentDescription = "",
   articleType,
   author,
   articleRoutePath,
@@ -72,6 +74,7 @@ const {
 } = Astro.props as Props;
 
 const pageTitle = siteName ? `${title} - ${siteName}` : title;
+const visibleDescription = contentDescription.trim();
 const sectionLabels: Record<string, string> = {
   blog: "Blog",
   note: "Note",
@@ -188,7 +191,11 @@ const projectLinks = [
   </Fragment>
   <header slot="before-content" class="article-content-header">
     <h1 class="article-content-title">{title}</h1>
-    {description && <p class="article-content-description">{description}</p>}
+    {
+      visibleDescription && (
+        <p class="article-content-description">{visibleDescription}</p>
+      )
+    }
     <ContentMetadata
       ariaLabel="Article metadata"
       contentType={articleType}
