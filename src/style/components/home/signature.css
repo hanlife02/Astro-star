@@ -57,7 +57,9 @@
 }
 
 .signature-wrap:focus-visible {
-  outline: none;
+  border-radius: 0.25rem;
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
 }
 
 .signature-wrap:focus-visible .signature-mark {

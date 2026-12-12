@@ -170,6 +170,7 @@ function initializeSiteSearch(
   if (!browserWindow.SiteSearch)
     throw new Error("Algolia SiteSearch is not available.");
 
+  container.removeAttribute("aria-hidden");
   browserWindow.SiteSearch.destroy?.(SITESEARCH_CONTAINER_SELECTOR);
   browserWindow.SiteSearch.init({
     ...config,
@@ -195,6 +196,7 @@ function waitForSiteSearchButton(container: HTMLElement) {
         container.querySelector<HTMLButtonElement>(".sitesearch-button");
 
       if (button) {
+        button.tabIndex = -1;
         resolve(button);
         return;
       }

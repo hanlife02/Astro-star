@@ -23,7 +23,6 @@ interface ActivityBucket {
   level: number;
   title: string;
   tooltipAlign: ActivityTooltipAlign;
-  tooltipText: string;
   x: number;
 }
 
@@ -36,7 +35,6 @@ interface ActivityMonth {
   level: number;
   title: string;
   tooltipAlign: ActivityTooltipAlign;
-  tooltipText: string;
   x: number;
 }
 
@@ -130,6 +128,11 @@ const orbitPath =
         return `${index === 0 ? "M" : "L"}${x.toFixed(3)} ${(20 + getOrbitOffset(x)).toFixed(3)}`;
       }).join(" ")
     : "";
+const heatmapIdPrefix =
+  label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "activity";
 
 function appendArticles<TKey>(
   groups: Map<TKey, ActivityTooltipArticle[]>,
@@ -153,13 +156,6 @@ function sortActivityArticles(articles: ActivityTooltipArticle[]) {
       (a, b) =>
         b.timestamp - a.timestamp || a.title.localeCompare(b.title, "en-US"),
     );
-}
-
-function getTooltipText(title: string, articles: ActivityTooltipArticle[]) {
-  return [
-    title,
-    ...articles.map((article) => `${article.dateLabel} - ${article.title}`),
-  ].join("\n");
 }
 
 function getTooltipAlign(x: number): ActivityTooltipAlign {
@@ -252,7 +248,6 @@ if (rangeStart && rangeEnd) {
       level: getLevel(count, maxMonthCount),
       title,
       tooltipAlign: getTooltipAlign(x),
-      tooltipText: getTooltipText(title, monthArticles),
       x,
     });
     monthIndex += 1;
@@ -277,7 +272,6 @@ if (rangeStart && rangeEnd) {
       level: getLevel(count, maxCount),
       title,
       tooltipAlign: getTooltipAlign(x),
-      tooltipText: getTooltipText(title, bucketArticles),
       x,
     });
   }
@@ -335,80 +329,40 @@ if (rangeStart && rangeEnd) {
           )}
 
           {variant === "axis" &&
-            buckets.map((bucket) => (
-              <div
-                class="archive-activity-timeline-bucket"
-                data-level={bucket.level}
-                data-tooltip-align={bucket.tooltipAlign}
-                role="group"
-                style={`--archive-activity-x: ${bucket.x.toFixed(3)}%;`}
-                aria-label={bucket.tooltipText}
-                tabindex="0"
-              >
-                <span
-                  class="archive-activity-timeline-bar"
-                  aria-hidden="true"
-                />
-                <div class="archive-activity-tooltip" role="tooltip">
-                  <span class="archive-activity-tooltip-title">
-                    {bucket.title}
-                  </span>
-                  <ol class="archive-activity-tooltip-list">
-                    {bucket.articles.map((article) => (
-                      <li class="archive-activity-tooltip-item">
-                        {article.href ? (
-                          <a
-                            class="archive-activity-tooltip-link"
-                            href={article.href}
-                          >
-                            <span class="archive-activity-tooltip-date">
-                              {article.dateLabel}
-                            </span>
-                            <span class="archive-activity-tooltip-text">
-                              {article.title}
-                            </span>
-                          </a>
-                        ) : (
-                          <span class="archive-activity-tooltip-link">
-                            <span class="archive-activity-tooltip-date">
-                              {article.dateLabel}
-                            </span>
-                            <span class="archive-activity-tooltip-text">
-                              {article.title}
-                            </span>
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              </div>
-            ))}
+            buckets.map((bucket) => {
+              const tooltipId = `archive-activity-${heatmapIdPrefix}-bucket-${bucket.key}`;
 
-          {months.map((month) => (
-            <div
-              class="archive-activity-timeline-month"
-              data-month-index={month.index}
-              data-level={month.level}
-              data-tooltip-align={month.tooltipAlign}
-              style={getPositionStyle(month.x)}
-              aria-label={month.count > 0 ? month.tooltipText : undefined}
-              tabindex={month.count > 0 ? "0" : undefined}
-            >
-              {month.count > 0 && (
-                <>
-                  {variant === "axis" && (
-                    <span
-                      class="archive-activity-timeline-month-bar"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <div class="archive-activity-tooltip" role="tooltip">
+              return (
+                <div
+                  class="archive-activity-timeline-bucket"
+                  data-level={bucket.level}
+                  data-tooltip-align={bucket.tooltipAlign}
+                  data-activity-disclosure=""
+                  style={`--archive-activity-x: ${bucket.x.toFixed(3)}%;`}
+                >
+                  <button
+                    type="button"
+                    class="archive-activity-trigger"
+                    aria-label={bucket.title}
+                    aria-expanded="false"
+                    aria-controls={tooltipId}
+                    data-activity-trigger=""
+                  />
+                  <span
+                    class="archive-activity-timeline-bar"
+                    aria-hidden="true"
+                  />
+                  <div
+                    id={tooltipId}
+                    class="archive-activity-tooltip"
+                    role="group"
+                    aria-label={bucket.title}
+                  >
                     <span class="archive-activity-tooltip-title">
-                      {month.title}
+                      {bucket.title}
                     </span>
                     <ol class="archive-activity-tooltip-list">
-                      {month.articles.map((article) => (
+                      {bucket.articles.map((article) => (
                         <li class="archive-activity-tooltip-item">
                           {article.href ? (
                             <a
@@ -436,12 +390,88 @@ if (rangeStart && rangeEnd) {
                       ))}
                     </ol>
                   </div>
-                </>
-              )}
-              <span class="archive-activity-timeline-dot" aria-hidden="true" />
-              <span class="archive-activity-timeline-label">{month.label}</span>
-            </div>
-          ))}
+                </div>
+              );
+            })}
+
+          {months.map((month) => {
+            const tooltipId = `archive-activity-${heatmapIdPrefix}-month-${month.key}`;
+
+            return (
+              <div
+                class="archive-activity-timeline-month"
+                data-month-index={month.index}
+                data-level={month.level}
+                data-tooltip-align={month.tooltipAlign}
+                data-activity-disclosure={month.count > 0 ? "" : undefined}
+                style={getPositionStyle(month.x)}
+              >
+                {month.count > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      class="archive-activity-trigger"
+                      aria-label={month.title}
+                      aria-expanded="false"
+                      aria-controls={tooltipId}
+                      data-activity-trigger=""
+                    />
+                    {variant === "axis" && (
+                      <span
+                        class="archive-activity-timeline-month-bar"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <div
+                      id={tooltipId}
+                      class="archive-activity-tooltip"
+                      role="group"
+                      aria-label={month.title}
+                    >
+                      <span class="archive-activity-tooltip-title">
+                        {month.title}
+                      </span>
+                      <ol class="archive-activity-tooltip-list">
+                        {month.articles.map((article) => (
+                          <li class="archive-activity-tooltip-item">
+                            {article.href ? (
+                              <a
+                                class="archive-activity-tooltip-link"
+                                href={article.href}
+                              >
+                                <span class="archive-activity-tooltip-date">
+                                  {article.dateLabel}
+                                </span>
+                                <span class="archive-activity-tooltip-text">
+                                  {article.title}
+                                </span>
+                              </a>
+                            ) : (
+                              <span class="archive-activity-tooltip-link">
+                                <span class="archive-activity-tooltip-date">
+                                  {article.dateLabel}
+                                </span>
+                                <span class="archive-activity-tooltip-text">
+                                  {article.title}
+                                </span>
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  </>
+                )}
+                <span
+                  class="archive-activity-timeline-dot"
+                  aria-hidden="true"
+                />
+                <span class="archive-activity-timeline-label">
+                  {month.label}
+                </span>
+              </div>
+            );
+          })}
 
           {years.map((year) => (
             <span
@@ -456,3 +486,114 @@ if (rangeStart && rangeEnd) {
     </section>
   )
 }
+
+<script>
+  type ActivityHeatmapWindow = Window & {
+    __archiveActivityHeatmapBound?: boolean;
+  };
+
+  function closeActivityDisclosure(disclosure: HTMLElement) {
+    delete disclosure.dataset.open;
+    const trigger = disclosure.querySelector<HTMLButtonElement>(
+      "[data-activity-trigger]",
+    );
+    trigger?.setAttribute("aria-expanded", "false");
+  }
+
+  function closeAllActivityDisclosures(except?: HTMLElement) {
+    document
+      .querySelectorAll<HTMLElement>(
+        "[data-activity-disclosure][data-open='true']",
+      )
+      .forEach((disclosure) => {
+        if (disclosure !== except) {
+          closeActivityDisclosure(disclosure);
+        }
+      });
+  }
+
+  const browserWindow = window as ActivityHeatmapWindow;
+
+  if (!browserWindow.__archiveActivityHeatmapBound) {
+    browserWindow.__archiveActivityHeatmapBound = true;
+
+    document.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const trigger = target?.closest<HTMLButtonElement>(
+        "[data-activity-trigger]",
+      );
+
+      if (trigger) {
+        const disclosure = trigger.closest<HTMLElement>(
+          "[data-activity-disclosure]",
+        );
+        if (!disclosure) return;
+
+        const isOpen = disclosure.dataset.open === "true";
+        closeAllActivityDisclosures(isOpen ? undefined : disclosure);
+
+        if (isOpen) {
+          closeActivityDisclosure(disclosure);
+          return;
+        }
+
+        disclosure.dataset.open = "true";
+        trigger.setAttribute("aria-expanded", "true");
+
+        if (event.detail === 0) {
+          disclosure
+            .querySelector<HTMLAnchorElement>(
+              ".archive-activity-tooltip-link[href]",
+            )
+            ?.focus({ preventScroll: true });
+        }
+        return;
+      }
+
+      if (!target?.closest("[data-activity-disclosure]")) {
+        closeAllActivityDisclosures();
+      }
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+
+      const activeElement =
+        document.activeElement instanceof Element
+          ? document.activeElement
+          : null;
+      const disclosure =
+        activeElement?.closest<HTMLElement>(
+          "[data-activity-disclosure][data-open='true']",
+        ) ??
+        document.querySelector<HTMLElement>(
+          "[data-activity-disclosure][data-open='true']",
+        );
+      if (!disclosure) return;
+
+      event.preventDefault();
+      const trigger = disclosure.querySelector<HTMLButtonElement>(
+        "[data-activity-trigger]",
+      );
+      closeActivityDisclosure(disclosure);
+      trigger?.focus({ preventScroll: true });
+    });
+
+    document.addEventListener("focusout", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const disclosure = target?.closest<HTMLElement>(
+        "[data-activity-disclosure][data-open='true']",
+      );
+      if (!disclosure) return;
+
+      const nextTarget = event.relatedTarget;
+      if (nextTarget instanceof Node && !disclosure.contains(nextTarget)) {
+        closeActivityDisclosure(disclosure);
+      }
+    });
+
+    document.addEventListener("astro:before-swap", () => {
+      closeAllActivityDisclosures();
+    });
+  }
+</script>
