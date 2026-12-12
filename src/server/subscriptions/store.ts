@@ -14,6 +14,7 @@ interface Subscription {
 
 export interface PublishedPost {
   id: string;
+  legacyIds?: string[];
   title: string;
   url: string;
 }
@@ -415,25 +416,83 @@ export function openSubscriptionStore(path: string) {
         db.prepare(
           "DELETE FROM subscriptions WHERE confirmed_at IS NULL AND requested_at <= ?",
         ).run(now - confirmationLifetime);
-        db.prepare(
-          `
-          DELETE FROM deliveries
-          WHERE publication_id NOT IN (SELECT value FROM json_each(?))
-        `,
-        ).run(JSON.stringify(posts.map((post) => post.id)));
+
+        const existingPublications = new Set(
+          (
+            db.prepare("SELECT id FROM publications").all() as { id: string }[]
+          ).map((row) => row.id),
+        );
+        const claimedIds = new Set(
+          posts.flatMap((post) => [post.id, ...(post.legacyIds ?? [])]),
+        );
+        const unclaimedByCanonical = new Map<string, string[]>();
+        for (const existingId of existingPublications) {
+          if (claimedIds.has(existingId)) continue;
+          const firstSlash = existingId.indexOf("/");
+          const lastSlash = existingId.lastIndexOf("/");
+          if (firstSlash > 0 && lastSlash > firstSlash) {
+            const slug = existingId
+              .slice(lastSlash + 1)
+              .replace(/\.(md|mdx)$/i, "");
+            const canonicalId = `${existingId.slice(0, firstSlash)}/${slug}`;
+            const list = unclaimedByCanonical.get(canonicalId);
+            if (list) list.push(existingId);
+            else unclaimedByCanonical.set(canonicalId, [existingId]);
+          }
+        }
 
         const insert = db.prepare(
           "INSERT OR IGNORE INTO publications VALUES (?)",
+        );
+        const migrateDeliveries = db.prepare(
+          "UPDATE OR IGNORE deliveries SET publication_id = ? WHERE publication_id = ?",
+        );
+        const deleteLegacyDeliveries = db.prepare(
+          "DELETE FROM deliveries WHERE publication_id = ?",
+        );
+        const deletePublication = db.prepare(
+          "DELETE FROM publications WHERE id = ?",
         );
         const enqueue = db.prepare(`
           INSERT INTO deliveries (publication_id, token, title, url, due_at)
           SELECT ?, token, ?, ?, ? FROM subscriptions WHERE confirmed_at IS NOT NULL
         `);
         for (const post of posts) {
+          const legacyIds = [
+            ...(post.legacyIds ?? []),
+            ...(unclaimedByCanonical.get(post.id) ?? []),
+          ].filter(
+            (legacyId, index, list) =>
+              legacyId !== post.id &&
+              list.indexOf(legacyId) === index &&
+              existingPublications.has(legacyId),
+          );
+          if (legacyIds.length > 0) {
+            insert.run(post.id);
+            existingPublications.add(post.id);
+            for (const legacyId of legacyIds) {
+              migrateDeliveries.run(post.id, legacyId);
+              deleteLegacyDeliveries.run(legacyId);
+              deletePublication.run(legacyId);
+              existingPublications.delete(legacyId);
+            }
+          }
           const isNew = insert.run(post.id).changes === 1;
+          if (isNew) existingPublications.add(post.id);
           if (isNew && !isBaseline)
             enqueue.run(post.id, post.title, post.url, now);
         }
+
+        db.prepare(
+          `
+          DELETE FROM deliveries
+          WHERE publication_id NOT IN (SELECT value FROM json_each(?))
+        `,
+        ).run(
+          JSON.stringify(
+            posts.flatMap((post) => [post.id, ...(post.legacyIds ?? [])]),
+          ),
+        );
       });
     },
     claimDelivery(channels: Channel[], now = Date.now()) {
@@ -465,4 +524,8 @@ export function getSubscriptionStore() {
   return (store ??= openSubscriptionStore(
     process.env.SUBSCRIPTIONS_DB_PATH || ".subscriptions/subscriptions.sqlite",
   ));
+}
+
+export function resetSubscriptionStore() {
+  store = undefined;
 }
