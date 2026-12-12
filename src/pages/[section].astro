@@ -55,16 +55,20 @@ function getEntryPublishedAt(section: SectionKey, entry: ContentEntryMeta) {
     createdAt: gitCreatedAt,
     updatedAt: gitUpdatedAt,
   });
+  const publishedAt = createdAt ?? updatedAt;
 
-  return createdAt ?? updatedAt;
+  return publishedAt && !Number.isNaN(publishedAt.getTime())
+    ? publishedAt
+    : null;
 }
 
-function getEntryArchiveArticle(section: SectionKey, entry: ContentEntryMeta) {
+function getEntryArchiveArticle(
+  section: SectionKey,
+  entry: ContentEntryMeta,
+  publishedAt: Date,
+) {
   const routeSlug = resolveContentSlug(entry.id, entry.data.routeSlug);
   const title = resolveContentTitle(entry.id, entry.data.title);
-  const publishedAt = getEntryPublishedAt(section, entry);
-
-  if (!publishedAt || Number.isNaN(publishedAt.getTime())) return null;
 
   return {
     createdAt: publishedAt,
@@ -95,9 +99,15 @@ const collectionEntries = (await getCollection(sectionKey)).filter(
   isPublishedContentEntry,
 ) as ContentEntryMeta[];
 
-const archiveArticles = collectionEntries
-  .map((entry) => getEntryArchiveArticle(sectionKey, entry))
-  .filter((item): item is ArchiveArticleItem => item !== null)
+const datedEntries = collectionEntries.flatMap((entry) => {
+  const publishedAt = getEntryPublishedAt(sectionKey, entry);
+  return publishedAt ? [{ entry, publishedAt }] : [];
+});
+
+const archiveArticles = datedEntries
+  .map(({ entry, publishedAt }) =>
+    getEntryArchiveArticle(sectionKey, entry, publishedAt),
+  )
   .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
 const yearGroups = archiveArticles.reduce<
@@ -123,7 +133,7 @@ const pageLabel =
       : basePageLabel;
 const taxonomyTags = buildSectionTags(
   sectionKey,
-  collectionEntries.map((entry) => ({ id: entry.id, tags: entry.data.tags })),
+  datedEntries.map(({ entry }) => ({ id: entry.id, tags: entry.data.tags })),
 );
 const seoTitle = `${pageLabel} - ${site.site.name}`;
 const seoDescription = sectionDescriptions[sectionKey];
