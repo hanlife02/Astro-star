@@ -44,6 +44,15 @@ const entranceScriptExists = await readFile(
   () => true,
   () => false,
 );
+const contentEntranceScriptExists = await access(
+  new URL(
+    "../src/scripts/home-shell-content-page-entrance.ts",
+    import.meta.url,
+  ),
+).then(
+  () => true,
+  () => false,
+);
 const avatarScriptExists = await access(
   new URL("../src/scripts/home-shell-profile-avatar.ts", import.meta.url),
 ).then(
@@ -198,7 +207,11 @@ test("navigation skips route animations without disabling page entrances", () =>
     /removeAttribute\("data-home-initial-entrance"\)/,
   );
   assert.match(entranceStylesSource, /animation: 300ms home-content-in/);
-  assert.match(homeShellScriptsSource, /initHomeShellContentPageEntrance/);
+  assert.equal(contentEntranceScriptExists, false);
+  assert.doesNotMatch(
+    homeShellScriptsSource,
+    /initHomeShellContentPageEntrance/,
+  );
 });
 
 test("CSS restarts the profile and latest entrance for every document", () => {
