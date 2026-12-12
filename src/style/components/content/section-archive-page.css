@@ -129,7 +129,9 @@
 
 .content-page-body
   :is(.archive-item-link, .collection-archive-link):focus-visible {
-  outline: none;
+  border-radius: 2px;
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 .content-page-body

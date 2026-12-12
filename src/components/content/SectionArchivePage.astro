@@ -3,6 +3,7 @@ import CollectionPageShell from "../layout/CollectionPageShell.astro";
 import type { SectionTag } from "../../utils/content-tags";
 
 interface ArchiveArticleItem {
+  createdAtIso: string;
   createdLabel: string;
   href: string;
   title: string;
@@ -83,7 +84,10 @@ const {
             >
               {group.articles.map((article) => (
                 <li class="archive-list-item collection-archive-item">
-                  <time class="archive-item-date collection-archive-date">
+                  <time
+                    class="archive-item-date collection-archive-date"
+                    datetime={article.createdAtIso}
+                  >
                     {article.createdLabel}
                   </time>
                   <a

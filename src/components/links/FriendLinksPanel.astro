@@ -15,6 +15,7 @@ const { items = [] } = Astro.props as Props;
       class="friend-links-grid"
       data-friend-links-grid="true"
       data-friend-links-state="loading"
+      role="group"
       aria-label="Friend links"
     >
       {items.map((item) => (
