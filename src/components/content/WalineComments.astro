@@ -1,5 +1,6 @@
 ---
 import "@waline/client/waline.css";
+import { normalizeWalinePagePath } from "../../utils/waline-page-path";
 import { WALINE_SERVER_URL_ENV_LABEL } from "../../utils/waline-server-url";
 
 interface Props {
@@ -11,27 +12,17 @@ const { articleRoutePath: rawArticleRoutePath, walineServerURL = "" } =
   Astro.props as Props;
 const hasWalineServerURL = Boolean(walineServerURL.trim());
 
-const normalizeWalinePath = (pathname: string) => {
-  const trimmedPathname = pathname.trim();
-
-  if (!trimmedPathname || trimmedPathname === "/") {
-    return "/";
-  }
-
-  return `/${trimmedPathname.replace(/^\/+|\/+$/g, "")}/`;
-};
-
-const articleRoutePath = normalizeWalinePath(
-  rawArticleRoutePath || Astro.url.pathname,
+const articleRoutePath = normalizeWalinePagePath(
+  rawArticleRoutePath?.trim() || Astro.url.pathname,
 );
 ---
 
 <section
   class="article-comments"
   aria-label="Comments"
-  data-article-waline={hasWalineServerURL || undefined}
+  data-article-waline="true"
   data-waline-server-url={hasWalineServerURL ? walineServerURL : undefined}
-  data-waline-path={hasWalineServerURL ? articleRoutePath : undefined}
+  data-waline-path={articleRoutePath}
 >
   <header class="article-comments-header">
     <h2 class="article-comments-title">Comments</h2>
@@ -40,14 +31,18 @@ const articleRoutePath = normalizeWalinePath(
     </p>
   </header>
 
-  {
-    hasWalineServerURL ? (
-      <div class="article-comments-thread" data-waline-thread />
-    ) : (
-      <p class="article-comments-empty">
-        Comments are temporarily unavailable because{" "}
-        <code>{WALINE_SERVER_URL_ENV_LABEL}</code> is not configured.
-      </p>
-    )
-  }
+  <div
+    class="article-comments-thread"
+    data-waline-thread
+    hidden={!hasWalineServerURL}
+  >
+  </div>
+  <p
+    class="article-comments-empty"
+    data-waline-empty
+    hidden={hasWalineServerURL}
+  >
+    Comments are temporarily unavailable because{" "}
+    <code>{WALINE_SERVER_URL_ENV_LABEL}</code> is not configured.
+  </p>
 </section>

@@ -1,4 +1,5 @@
 import type { WalineInstance } from "@waline/client";
+import { normalizeWalineServerURL } from "../utils/waline-url";
 import { getConfiguredWalineServerURL } from "./home-shell-waline-config";
 
 type HomeShellWalineWindow = Window & {
@@ -6,6 +7,7 @@ type HomeShellWalineWindow = Window & {
   __homeShellWalineCommentsRunId?: number;
   __homeShellWalineCommentCountCleanup?: () => void;
   __homeShellWalineCommentCountRunId?: number;
+  __homeShellTikzJaxFontSwapRegistered?: boolean;
   __homeShellTikzJaxLoadPromise?: Promise<TikzJaxProcessor>;
   __homeShellTikzJaxProcessor?: TikzJaxProcessor;
   __homeShellTikzJaxRenderPromise?: Promise<void>;
@@ -36,25 +38,64 @@ function loadWalineClientModule() {
   return walineClientModule;
 }
 
+export function setWalineClientModuleForTests(
+  loader?: () => Promise<Pick<typeof import("@waline/client"), "init">>,
+) {
+  walineClientModule = loader
+    ? (loader() as typeof walineClientModule)
+    : undefined;
+}
+
 function loadWalineCommentModule() {
   walineCommentModule ??= import("@waline/client/comment");
   return walineCommentModule;
 }
 
 function ensureTikzJaxFontStylesheet() {
-  if (document.getElementById(TIKZJAX_FONT_STYLESHEET_ID)) return;
+  const browserWindow = window as HomeShellWalineWindow;
+  if (
+    !browserWindow.__homeShellTikzJaxFontSwapRegistered &&
+    typeof document.addEventListener === "function"
+  ) {
+    browserWindow.__homeShellTikzJaxFontSwapRegistered = true;
+    document.addEventListener("astro:before-swap", (event) => {
+      const newDocument = (event as Event & { newDocument?: Document })
+        .newDocument;
+      const activeLink = document.getElementById(TIKZJAX_FONT_STYLESHEET_ID);
+      if (
+        !newDocument ||
+        !activeLink ||
+        newDocument.getElementById(TIKZJAX_FONT_STYLESHEET_ID)
+      ) {
+        return;
+      }
+      newDocument.head.append(activeLink.cloneNode(true));
+    });
+  }
+
+  const existingLink = document.getElementById(TIKZJAX_FONT_STYLESHEET_ID);
+  if (existingLink) {
+    existingLink.setAttribute(
+      "data-astro-transition-persist",
+      TIKZJAX_FONT_STYLESHEET_ID,
+    );
+    return;
+  }
 
   const link = document.createElement("link");
   link.id = TIKZJAX_FONT_STYLESHEET_ID;
   link.rel = "stylesheet";
   link.type = "text/css";
   link.href = TIKZJAX_FONT_STYLESHEET_URL;
+  link.dataset.astroTransitionPersist = TIKZJAX_FONT_STYLESHEET_ID;
 
   document.head.append(link);
 }
 
 function loadTikzJaxProcessor() {
   const browserWindow = window as HomeShellWalineWindow;
+
+  ensureTikzJaxFontStylesheet();
 
   if (browserWindow.__homeShellTikzJaxProcessor) {
     return Promise.resolve(browserWindow.__homeShellTikzJaxProcessor);
@@ -63,8 +104,6 @@ function loadTikzJaxProcessor() {
   if (browserWindow.__homeShellTikzJaxLoadPromise) {
     return browserWindow.__homeShellTikzJaxLoadPromise;
   }
-
-  ensureTikzJaxFontStylesheet();
 
   const previousOnload = window.onload;
 
@@ -379,8 +418,10 @@ function renderWalineEnhancedContent(root: ParentNode) {
 
 function initWalineContentEnhancements(walineThread: HTMLElement) {
   let renderQueued = false;
+  let animationFrameId = 0;
 
   const render = () => {
+    animationFrameId = 0;
     renderQueued = false;
     renderWalineEnhancedContent(walineThread);
   };
@@ -391,7 +432,7 @@ function initWalineContentEnhancements(walineThread: HTMLElement) {
     if (renderQueued) return;
 
     renderQueued = true;
-    window.requestAnimationFrame(render);
+    animationFrameId = window.requestAnimationFrame(render);
   });
   observer.observe(walineThread, {
     childList: true,
@@ -401,6 +442,11 @@ function initWalineContentEnhancements(walineThread: HTMLElement) {
 
   return () => {
     observer.disconnect();
+    if (animationFrameId) {
+      window.cancelAnimationFrame(animationFrameId);
+      animationFrameId = 0;
+    }
+    renderQueued = false;
   };
 }
 
@@ -459,9 +505,6 @@ async function hydrateWalineComments(runId: number) {
     return;
   }
 
-  const { init } = await loadWalineClientModule();
-  if (browserWindow.__homeShellWalineCommentsRunId !== runId) return;
-
   const needsConfiguredServerURL = walineRoots.some(
     (walineRoot) => !walineRoot.getAttribute("data-waline-server-url")?.trim(),
   );
@@ -470,18 +513,29 @@ async function hydrateWalineComments(runId: number) {
     : "";
   if (browserWindow.__homeShellWalineCommentsRunId !== runId) return;
 
-  const instances: WalineInstance[] = [];
-  const contentEnhancementCleanups: Array<() => void> = [];
+  const mountTargets: Array<{
+    walineThread: HTMLElement;
+    emptyNotice: HTMLElement | null;
+    serverURL: string;
+    path: string;
+  }> = [];
 
   walineRoots.forEach((walineRoot) => {
     const walineThread = walineRoot.querySelector("[data-waline-thread]");
+    const emptyNotice = walineRoot.querySelector("[data-waline-empty]");
     const serverURL =
-      walineRoot.getAttribute("data-waline-server-url")?.trim() ||
-      configuredServerURL;
+      normalizeWalineServerURL(
+        walineRoot.getAttribute("data-waline-server-url") ?? "",
+      ) || configuredServerURL;
     const path = walineRoot.getAttribute("data-waline-path")?.trim();
-    const lang = WALINE_COMMENTS_LANG;
 
     if (!serverURL) {
+      if (walineThread instanceof HTMLElement) {
+        walineThread.hidden = true;
+      }
+      if (emptyNotice instanceof HTMLElement) {
+        emptyNotice.hidden = false;
+      }
       console.warn(
         "[Waline] WALINE_SERVER_URL or PUBLIC_WALINE_SERVER_URL is not configured.",
       );
@@ -492,11 +546,36 @@ async function hydrateWalineComments(runId: number) {
       return;
     }
 
+    mountTargets.push({
+      walineThread,
+      emptyNotice: emptyNotice instanceof HTMLElement ? emptyNotice : null,
+      serverURL,
+      path,
+    });
+  });
+
+  if (mountTargets.length === 0) {
+    browserWindow.__homeShellWalineCommentsCleanup = undefined;
+    return;
+  }
+
+  const { init } = await loadWalineClientModule();
+  if (browserWindow.__homeShellWalineCommentsRunId !== runId) return;
+
+  const instances: WalineInstance[] = [];
+  const contentEnhancementCleanups: Array<() => void> = [];
+
+  mountTargets.forEach(({ walineThread, emptyNotice, serverURL, path }) => {
+    walineThread.hidden = false;
+    if (emptyNotice) {
+      emptyNotice.hidden = true;
+    }
+
     const instance = init({
       el: walineThread,
       serverURL,
       path,
-      lang,
+      lang: WALINE_COMMENTS_LANG,
       pageview: false,
     });
 
@@ -530,7 +609,8 @@ export async function initHomeShellWalineCommentCount() {
   if (!element) return;
 
   const serverURL =
-    element.dataset.serverUrl?.trim() || (await getConfiguredWalineServerURL());
+    normalizeWalineServerURL(element.dataset.serverUrl ?? "") ||
+    (await getConfiguredWalineServerURL());
   if (!serverURL) return;
 
   const { commentCount } = await loadWalineCommentModule();
