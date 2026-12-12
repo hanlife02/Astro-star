@@ -1,14 +1,7 @@
-import { resolveContentDescription } from "./content-description";
-import { resolveContentDates } from "./content-dates";
-import { normalizeContentTags } from "./content-tags";
-import { resolveContentSlug } from "./content-slug";
-import { resolveContentTitle } from "./content-title";
 import { site as siteConfig } from "../config/site";
-
-interface TimestampEntry {
-  createdAt: Date | null;
-  updatedAt: Date | null;
-}
+import { resolveSectionEntry, type TimestampResolver } from "./content-archive";
+import { resolveContentDescription } from "./content-description";
+import { normalizeContentTags } from "./content-tags";
 
 export interface RssItem {
   categories?: string[];
@@ -18,6 +11,11 @@ export interface RssItem {
   title: string;
 }
 
+const emptyTimestamps: TimestampResolver = () => ({
+  createdAt: null,
+  updatedAt: null,
+});
+
 export function buildRssItems(
   entries: {
     id: string;
@@ -26,40 +24,26 @@ export function buildRssItems(
     filePath?: string;
   }[],
   section: string,
-  getTimestamps: (contentPath: string) => TimestampEntry = () => ({
-    createdAt: null,
-    updatedAt: null,
-  }),
+  getTimestamps: TimestampResolver = emptyTimestamps,
 ): RssItem[] {
   const items: RssItem[] = [];
 
   for (const entry of entries) {
-    const title = resolveContentTitle(entry.id, entry.data.title);
-    const slug = resolveContentSlug(entry.id, entry.data.routeSlug);
-    const contentPath =
-      entry.filePath ?? `src/content/${section}/${entry.id}.mdx`;
-    const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
-      getTimestamps(contentPath);
-    const { createdAt, updatedAt } = resolveContentDates(entry.data, {
-      createdAt: gitCreatedAt,
-      updatedAt: gitUpdatedAt,
-    });
-    const pubDate = createdAt ?? updatedAt;
-
-    if (!slug || !pubDate || Number.isNaN(pubDate.getTime())) continue;
+    const resolved = resolveSectionEntry(section, entry, getTimestamps);
+    if (!resolved) continue;
 
     const categories = normalizeContentTags(entry.data.tags).map(
       (tag) => tag.label,
     );
     items.push({
-      title,
+      title: resolved.title,
       description: resolveContentDescription(
         entry.body ?? "",
         entry.data.description,
         siteConfig.site.description,
       ),
-      pubDate,
-      link: `/${section}/${slug}/`,
+      pubDate: resolved.publishedAt,
+      link: resolved.href,
       ...(categories.length > 0 ? { categories } : {}),
     });
   }

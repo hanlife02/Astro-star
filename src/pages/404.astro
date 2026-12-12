@@ -10,6 +10,10 @@ Astro.response.status = 404;
 const requestedPath = Astro.url.pathname;
 const pageTitle = `404 - ${site.site.name}`;
 const pageDescription = "The requested page could not be found.";
+const notFoundActions = [
+  { label: "Home", href: "/", primary: true },
+  ...site.site.nav.map((item) => ({ ...item, primary: false })),
+];
 ---
 
 <DocumentPageShell
@@ -44,11 +48,19 @@ const pageDescription = "The requested page could not be found.";
       })();
     </script>
     <nav class="not-found-actions" aria-label="Not found page actions">
-      <a class="not-found-action not-found-action--primary" href="/">Home</a>
-      <a class="not-found-action" href="/blog/">Blog</a>
-      <a class="not-found-action" href="/note/">Note</a>
-      <a class="not-found-action" href="/project/">Project</a>
-      <a class="not-found-action" href="/links/">Links</a>
+      {
+        notFoundActions.map((action) => (
+          <a
+            class:list={[
+              "not-found-action",
+              action.primary && "not-found-action--primary",
+            ]}
+            href={action.href}
+          >
+            {action.label}
+          </a>
+        ))
+      }
     </nav>
   </section>
 </DocumentPageShell>
