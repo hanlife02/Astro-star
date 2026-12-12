@@ -24,6 +24,7 @@ class SubscriptionDialog extends HTMLElement {
     const events = { signal: listeners.signal };
     let pending: AbortController | undefined;
     let nextRequest: URLSearchParams | undefined;
+    let pointerDownOnBackdrop = false;
 
     function resetForms() {
       nextRequest = undefined;
@@ -47,11 +48,19 @@ class SubscriptionDialog extends HTMLElement {
           body,
           signal: controller.signal,
         });
-        const result = await response.json();
-        if (!response.ok)
+        const result = await response.json().catch(() => null);
+        if (
+          !response.ok ||
+          !result ||
+          typeof result !== "object" ||
+          Array.isArray(result)
+        ) {
           throw new Error(
-            result.message || "Request failed. Please try again.",
+            typeof result?.message === "string" && result.message
+              ? result.message
+              : "Request failed. Please try again.",
           );
+        }
         return result;
       } catch (error) {
         if (!controller.signal.aborted)
@@ -134,9 +143,19 @@ class SubscriptionDialog extends HTMLElement {
       .querySelector("[data-close]")!
       .addEventListener("click", () => dialog.close(), events);
     dialog.addEventListener(
+      "pointerdown",
+      (event) => {
+        pointerDownOnBackdrop = event.target === dialog;
+      },
+      events,
+    );
+    dialog.addEventListener(
       "click",
       (event) => {
-        if (event.target !== dialog) return;
+        const startedOnBackdrop = pointerDownOnBackdrop;
+        pointerDownOnBackdrop = false;
+        if (!startedOnBackdrop || event.target !== dialog || event.detail === 0)
+          return;
         const rect = dialog.getBoundingClientRect();
         if (
           event.clientX < rect.left ||
@@ -151,6 +170,7 @@ class SubscriptionDialog extends HTMLElement {
     dialog.addEventListener(
       "close",
       () => {
+        pointerDownOnBackdrop = false;
         pending?.abort();
         resetForms();
       },

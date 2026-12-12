@@ -3,6 +3,7 @@ type ConstellationParticle = {
   y: number;
   vx: number;
   vy: number;
+  baseSpeed: number;
   r: number;
   tw: number;
 };
@@ -86,22 +87,18 @@ export function initHomeShellConstellationBackground() {
   const density = Number(canvas.dataset.density ?? "1");
   const maxDistance = Number(canvas.dataset.maxDistance ?? "140");
   const speed = Number(canvas.dataset.speed ?? "0.22");
-  const prefersReduced = matchMedia(REDUCED_MOTION_MEDIA_QUERY).matches;
+  const reducedMedia = matchMedia(REDUCED_MOTION_MEDIA_QUERY);
+  let prefersReduced = reducedMedia.matches;
   const dpr = () => Math.min(2, window.devicePixelRatio || 1);
   const controller = new AbortController();
 
   let ink = resolveInk();
-  const themeObserver = new MutationObserver(() => {
-    ink = resolveInk();
-  });
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["data-theme"],
-  });
 
   const state: {
     w: number;
     h: number;
+    rectLeft: number;
+    rectTop: number;
     particles: ConstellationParticle[];
     raf: number;
     t: number;
@@ -109,6 +106,8 @@ export function initHomeShellConstellationBackground() {
   } = {
     w: 0,
     h: 0,
+    rectLeft: 0,
+    rectTop: 0,
     particles: [],
     raf: 0,
     t: 0,
@@ -117,13 +116,14 @@ export function initHomeShellConstellationBackground() {
 
   const makeParticle = (): ConstellationParticle => {
     const angle = Math.random() * Math.PI * 2;
-    const vel = (0.35 + Math.random() * 0.75) * speed;
+    const baseSpeed = (0.35 + Math.random() * 0.75) * speed;
 
     return {
       x: Math.random() * state.w,
       y: Math.random() * state.h,
-      vx: Math.cos(angle) * vel,
-      vy: Math.sin(angle) * vel,
+      vx: Math.cos(angle) * baseSpeed,
+      vy: Math.sin(angle) * baseSpeed,
+      baseSpeed,
       r: 1.8 + Math.random() * 1.6,
       tw: Math.random() * Math.PI * 2,
     };
@@ -132,6 +132,8 @@ export function initHomeShellConstellationBackground() {
   const resize = () => {
     const rect = canvas.getBoundingClientRect();
     const scale = dpr();
+    state.rectLeft = rect.left ?? 0;
+    state.rectTop = rect.top ?? 0;
     state.w = Math.max(1, Math.floor(rect.width));
     state.h = Math.max(1, Math.floor(rect.height));
     canvas.width = Math.floor(state.w * scale);
@@ -145,44 +147,63 @@ export function initHomeShellConstellationBackground() {
   };
 
   const draw = () => {
-    state.t += 1;
     ctx.clearRect(0, 0, state.w, state.h);
 
     const maxD = maxDistance;
     const maxD2 = maxD * maxD;
     const { fg, muted } = ink;
 
-    for (const p of state.particles) {
-      p.x += p.vx;
-      p.y += p.vy;
+    if (!prefersReduced) {
+      state.t += 1;
 
-      if (p.x < 0) {
-        p.x = 0;
-        p.vx *= -1;
-      } else if (p.x > state.w) {
-        p.x = state.w;
-        p.vx *= -1;
-      }
-
-      if (p.y < 0) {
-        p.y = 0;
-        p.vy *= -1;
-      } else if (p.y > state.h) {
-        p.y = state.h;
-        p.vy *= -1;
-      }
-    }
-
-    if (state.pointer.active) {
       for (const p of state.particles) {
-        const dx = state.pointer.x - p.x;
-        const dy = state.pointer.y - p.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 > maxD2) continue;
+        p.x += p.vx;
+        p.y += p.vy;
 
-        const force = (1 - Math.sqrt(d2) / maxD) * 0.018;
-        p.vx += dx * force * 0.0009;
-        p.vy += dy * force * 0.0009;
+        if (p.x < 0) {
+          p.x = 0;
+          p.vx *= -1;
+        } else if (p.x > state.w) {
+          p.x = state.w;
+          p.vx *= -1;
+        }
+
+        if (p.y < 0) {
+          p.y = 0;
+          p.vy *= -1;
+        } else if (p.y > state.h) {
+          p.y = state.h;
+          p.vy *= -1;
+        }
+      }
+
+      if (state.pointer.active) {
+        for (const p of state.particles) {
+          const dx = state.pointer.x - p.x;
+          const dy = state.pointer.y - p.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > maxD2) continue;
+
+          const force = (1 - Math.sqrt(d2) / maxD) * 0.018;
+          p.vx += dx * force * 0.0009;
+          p.vy += dy * force * 0.0009;
+        }
+      }
+
+      const maxSpeed = Math.max(speed * 2.5, 0);
+      for (const p of state.particles) {
+        const currentSpeed = Math.hypot(p.vx, p.vy);
+        const limit = Math.max(p.baseSpeed * 2.5, maxSpeed);
+        if (currentSpeed > 1e-5) {
+          const capped = Math.min(currentSpeed, limit);
+          const nextSpeed = p.baseSpeed + (capped - p.baseSpeed) * 0.985;
+          const ratio = nextSpeed / currentSpeed;
+          p.vx *= ratio;
+          p.vy *= ratio;
+        } else if (p.baseSpeed > 0) {
+          p.vx = Math.cos(p.tw) * p.baseSpeed;
+          p.vy = Math.sin(p.tw) * p.baseSpeed;
+        }
       }
     }
 
@@ -237,15 +258,38 @@ export function initHomeShellConstellationBackground() {
     state.raf = 0;
   };
 
+  const themeObserver = new MutationObserver(() => {
+    ink = resolveInk();
+    if (prefersReduced && document.visibilityState !== "hidden") {
+      draw();
+    }
+  });
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+
   const onMove = (event: PointerEvent) => {
-    const rect = canvas.getBoundingClientRect();
-    state.pointer.x = event.clientX - rect.left;
-    state.pointer.y = event.clientY - rect.top;
+    state.pointer.x = event.clientX - state.rectLeft;
+    state.pointer.y = event.clientY - state.rectTop;
     state.pointer.active = true;
   };
 
   const onLeave = () => {
     state.pointer.active = false;
+  };
+
+  const onReducedMotionChange = () => {
+    prefersReduced = reducedMedia.matches;
+    if (prefersReduced) {
+      stop();
+      state.pointer.active = false;
+      if (document.visibilityState !== "hidden") {
+        draw();
+      }
+    } else if (document.visibilityState !== "hidden" && !state.raf) {
+      tick();
+    }
   };
 
   const onVisibility = () => {
@@ -281,6 +325,9 @@ export function initHomeShellConstellationBackground() {
   });
   window.addEventListener("pointerleave", onLeave, {
     passive: true,
+    signal: controller.signal,
+  });
+  reducedMedia.addEventListener("change", onReducedMotionChange, {
     signal: controller.signal,
   });
 
