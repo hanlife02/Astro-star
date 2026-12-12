@@ -140,25 +140,6 @@
   line-height: 1.15;
 }
 
-html[data-js="true"]
-  .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="ready"]
-  .content-toc-title,
-html[data-js="true"]
-  .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="ready"]
-  .content-toc-empty,
-html[data-js="true"]
-  .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="ready"]
-  .content-toc-highlight,
-html[data-js="true"]
-  .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="ready"]
-  .content-toc-progress,
-html[data-js="true"]
-  .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="ready"]
-  .content-toc-scrollbar {
-  opacity: 0;
-  transform: translateX(1rem);
-}
-
 .content-toc-item--depth-1 {
   padding-left: 0;
 }
@@ -181,13 +162,6 @@ html[data-js="true"]
 
 .content-toc-item--depth-6 {
   padding-left: 4rem;
-}
-
-html[data-js="true"]
-  .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="ready"]
-  .content-toc-item {
-  opacity: 0;
-  transform: translateX(1.2rem);
 }
 
 html[data-js="true"]
@@ -310,21 +284,6 @@ html[data-js="true"]
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-js="true"]
-    .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="ready"]
-    .content-toc-title,
-  html[data-js="true"]
-    .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="ready"]
-    .content-toc-empty,
-  html[data-js="true"]
-    .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="ready"]
-    .content-toc-highlight,
-  html[data-js="true"]
-    .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="ready"]
-    .content-toc-progress,
-  html[data-js="true"]
-    .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="ready"]
-    .content-toc-item,
   html[data-js="true"]
     .content-toc[data-content-entrance-enabled="true"][data-toc-entrance="entered"]
     .content-toc-title,

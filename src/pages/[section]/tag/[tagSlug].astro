@@ -2,87 +2,37 @@
 import { getCollection } from "astro:content";
 import SectionArchivePage from "../../../components/content/SectionArchivePage.astro";
 import { site } from "../../../config/site";
-import { resolveContentDates } from "../../../utils/content-dates";
+import {
+  CONTENT_SECTIONS,
+  groupItemsByYear,
+  resolvePublishedSectionEntries,
+  toArchiveArticleItem,
+  type ContentSection,
+} from "../../../utils/content-archive";
 import {
   buildSectionTags,
   normalizeContentTags,
 } from "../../../utils/content-tags";
-import { resolveContentSlug } from "../../../utils/content-slug";
-import {
-  formatContentDate,
-  getContentYear,
-  toContentIsoString,
-} from "../../../utils/content-time-zone";
-import { resolveContentTitle } from "../../../utils/content-title";
-import { isPublishedContentEntry } from "../../../utils/content-visibility";
 import { getGitTimestamps } from "../../../utils/git-timestamps";
-
-interface ContentEntryMeta {
-  filePath?: string;
-  id: string;
-  data: {
-    createdAt?: string | Date;
-    routeSlug?: string | number;
-    tags?: string[];
-    title?: string;
-    updatedAt?: string | Date;
-  };
-}
-
-interface ArchiveArticleItem {
-  createdAt: Date;
-  createdAtIso: string;
-  createdLabel: string;
-  href: string;
-  title: string;
-  year: string;
-}
-
-const validSections = ["blog", "note", "project"] as const;
-type SectionKey = (typeof validSections)[number];
 
 export const prerender = true;
 
-function getEntryPublishedAt(section: SectionKey, entry: ContentEntryMeta) {
-  const contentPath =
-    entry.filePath ?? `src/content/${section}/${entry.id}.mdx`;
-  const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
-    getGitTimestamps(contentPath);
-  const { createdAt, updatedAt } = resolveContentDates(entry.data, {
-    createdAt: gitCreatedAt,
-    updatedAt: gitUpdatedAt,
-  });
-  const publishedAt = createdAt ?? updatedAt;
-
-  return publishedAt && !Number.isNaN(publishedAt.getTime())
-    ? publishedAt
-    : null;
-}
-
 export async function getStaticPaths() {
   const paths = [];
-  const sections = ["blog", "note", "project"] as const;
 
-  for (const section of sections) {
-    const entries = (await getCollection(section)).filter(
-      isPublishedContentEntry,
-    ) as ContentEntryMeta[];
-    const datedEntries = entries.filter((entry) => {
-      const contentPath =
-        entry.filePath ?? `src/content/${section}/${entry.id}.mdx`;
-      const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
-        getGitTimestamps(contentPath);
-      const { createdAt, updatedAt } = resolveContentDates(entry.data, {
-        createdAt: gitCreatedAt,
-        updatedAt: gitUpdatedAt,
-      });
-      const publishedAt = createdAt ?? updatedAt;
-
-      return Boolean(publishedAt && !Number.isNaN(publishedAt.getTime()));
-    });
+  for (const section of CONTENT_SECTIONS) {
+    const entries = await getCollection(section);
+    const datedEntries = resolvePublishedSectionEntries(
+      section,
+      entries,
+      getGitTimestamps,
+    );
     const tags = buildSectionTags(
       section,
-      datedEntries.map((entry) => ({ id: entry.id, tags: entry.data.tags })),
+      datedEntries.map(({ entry }) => ({
+        id: entry.id,
+        tags: entry.data.tags,
+      })),
     );
 
     for (const tag of tags) {
@@ -95,18 +45,21 @@ export async function getStaticPaths() {
 
 const { section, tagSlug } = Astro.params;
 
-if (!section || !tagSlug || !validSections.includes(section as SectionKey)) {
+if (
+  !section ||
+  !tagSlug ||
+  !CONTENT_SECTIONS.includes(section as ContentSection)
+) {
   return new Response(null, { status: 404, statusText: "Not found" });
 }
 
-const sectionKey = section as SectionKey;
-const collectionEntries = (await getCollection(sectionKey)).filter(
-  isPublishedContentEntry,
-) as ContentEntryMeta[];
-const datedEntries = collectionEntries.flatMap((entry) => {
-  const publishedAt = getEntryPublishedAt(sectionKey, entry);
-  return publishedAt ? [{ entry, publishedAt }] : [];
-});
+const sectionKey = section as ContentSection;
+const collectionEntries = await getCollection(sectionKey);
+const datedEntries = resolvePublishedSectionEntries(
+  sectionKey,
+  collectionEntries,
+  getGitTimestamps,
+);
 const taxonomyTags = buildSectionTags(
   sectionKey,
   datedEntries.map(({ entry }) => ({ id: entry.id, tags: entry.data.tags })),
@@ -121,36 +74,8 @@ const articles = datedEntries
   .filter(({ entry }) =>
     normalizeContentTags(entry.data.tags).some((tag) => tag.slug === tagSlug),
   )
-  .map(({ entry, publishedAt }) => {
-    const routeSlug = resolveContentSlug(entry.id, entry.data.routeSlug);
-    return {
-      createdAt: publishedAt,
-      createdAtIso: toContentIsoString(publishedAt),
-      createdLabel: formatContentDate(publishedAt),
-      href: `/${sectionKey}/${routeSlug}/`,
-      title: resolveContentTitle(entry.id, entry.data.title),
-      year: getContentYear(publishedAt),
-    } satisfies ArchiveArticleItem;
-  })
-  .sort(
-    (a, b) =>
-      b.createdAt.getTime() - a.createdAt.getTime() ||
-      a.title.localeCompare(b.title, "en-US"),
-  );
-
-const yearGroups = articles.reduce<
-  Array<{ articles: ArchiveArticleItem[]; year: string }>
->((groups, article) => {
-  const currentGroup = groups[groups.length - 1];
-
-  if (currentGroup?.year === article.year) {
-    currentGroup.articles.push(article);
-    return groups;
-  }
-
-  groups.push({ year: article.year, articles: [article] });
-  return groups;
-}, []);
+  .map(toArchiveArticleItem);
+const yearGroups = groupItemsByYear(articles);
 
 const sectionLabel = sectionKey[0].toUpperCase() + sectionKey.slice(1);
 const pageLabel = `# ${activeTag.label}`;

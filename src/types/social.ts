@@ -3,7 +3,9 @@ export type SocialLinkId =
   | "github"
   | "bilibili"
   | "telegram"
-  | "instagram";
+  | "instagram"
+  | "wechat"
+  | "youtube";
 
 export interface SocialLinkItem {
   id: SocialLinkId;

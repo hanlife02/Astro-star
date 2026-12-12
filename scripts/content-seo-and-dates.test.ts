@@ -366,11 +366,16 @@ test("hasMathSyntax ignores inline code and fenced blocks while detecting inline
   assert.equal(hasMathSyntax("Display block:\n\n$$\n\\int_0^1 x dx\n$$"), true);
   assert.equal(hasMathSyntax("LaTeX delimiter \\(a^2 + b^2\\)."), true);
 
+  const fixedPageSource = readFileSync(
+    join(PROJECT_ROOT, "src/components/content/FixedCollectionPage.astro"),
+    "utf8",
+  );
+  assert.match(
+    fixedPageSource,
+    /includeKatexStyles=\{hasMathSyntax\(pageSource\)\}/,
+  );
   for (const pageFile of ["src/pages/about.astro", "src/pages/links.astro"]) {
     const pageSource = readFileSync(join(PROJECT_ROOT, pageFile), "utf8");
-    assert.match(
-      pageSource,
-      /includeKatexStyles=\{hasMathSyntax\(pageSource\)\}/,
-    );
+    assert.match(pageSource, /<FixedCollectionPage\b/);
   }
 });

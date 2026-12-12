@@ -1,0 +1,181 @@
+subscription-dialog {
+  display: contents;
+}
+
+#subscription-dialog {
+  margin: auto;
+  width: min(21rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 1.25rem;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  color: var(--line);
+  box-shadow: 0 1rem 3rem rgb(0 0 0 / 18%);
+  font-size: var(--type-sm);
+  text-align: start;
+}
+
+#subscription-dialog::backdrop {
+  background: rgb(0 0 0 / 32%);
+}
+
+subscription-dialog #subscription-dialog [hidden] {
+  display: none;
+}
+
+#subscription-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+#subscription-dialog h2 {
+  margin: 0;
+  font-size: var(--type-lg);
+}
+
+#subscription-dialog h2:focus {
+  outline: none;
+}
+
+#subscription-dialog :is(button, a, input) {
+  font: inherit;
+  color: inherit;
+}
+
+#subscription-dialog button,
+#subscription-dialog .channels a {
+  cursor: pointer;
+  background: transparent;
+}
+
+#subscription-dialog [data-close] {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+}
+
+#subscription-dialog [data-close] svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+#subscription-dialog .channels {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+}
+
+#subscription-dialog .channels > * {
+  display: grid;
+  justify-items: center;
+  gap: 0.45rem;
+  padding: 0.25rem;
+  border: 0;
+  text-decoration: none;
+}
+
+#subscription-dialog .channel-icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 50%;
+  background-color: var(--channel-bg, transparent);
+  transform: scale(var(--channel-scale, 1));
+  transform-origin: center bottom;
+  transition:
+    background-color 0.18s ease,
+    transform 0.18s ease;
+}
+
+#subscription-dialog .channels svg {
+  width: 1.625rem;
+  height: 1.625rem;
+}
+
+@media (hover: hover) {
+  #subscription-dialog .channels > :is(button:enabled, a[href]):hover {
+    --channel-bg: var(--icon-hover-bg);
+    --channel-scale: 1.12;
+  }
+}
+
+#subscription-dialog .channels > :focus-visible {
+  --channel-bg: var(--icon-hover-bg);
+  --channel-scale: 1.12;
+  outline: none;
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+}
+
+#subscription-dialog .channels [aria-pressed="true"] .channel-icon {
+  background-color: color-mix(in srgb, var(--line) 16%, var(--paper));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #subscription-dialog .channel-icon {
+    transition: none;
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  #subscription-dialog .channels [aria-pressed="true"] {
+    font-weight: bold;
+  }
+}
+
+subscription-dialog
+  #subscription-dialog
+  :is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#subscription-dialog form {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+#subscription-dialog input,
+#subscription-dialog [type="submit"],
+#subscription-dialog [data-manage] {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.75rem;
+}
+
+#subscription-dialog input {
+  min-width: 0;
+  background: var(--paper);
+}
+
+#subscription-dialog small,
+#subscription-dialog [role="status"] {
+  color: var(--text-muted);
+}
+
+#subscription-dialog [role="status"] {
+  margin: 1rem 0 0;
+}
+
+#subscription-dialog [role="status"]:empty {
+  margin: 0;
+}
+
+#subscription-dialog [data-manage] {
+  margin-top: 0.8rem;
+}
+
+#subscription-dialog :is(a, button, input):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

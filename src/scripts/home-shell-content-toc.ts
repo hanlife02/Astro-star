@@ -4,7 +4,6 @@ type HeadingEntry = {
   heading: HTMLElement;
 };
 
-const CONTENT_TOC_REFRESH_EVENT = "content-toc:refresh";
 const ACTIVE_HEADING_ROOT_MARGIN = "-18% 0px -55% 0px";
 const PAGE_EDGE_THRESHOLD = 4;
 const REDUCED_MOTION_MEDIA_QUERY = "(prefers-reduced-motion: reduce)";
@@ -44,7 +43,6 @@ export function initHomeShellContentToc() {
   )
     return;
 
-  let tocEntranceSettled = toc.dataset.tocEntrance !== "ready";
   const links = Array.from(tocList.querySelectorAll(".content-toc-link"));
   if (links.length === 0) return;
 
@@ -282,8 +280,6 @@ export function initHomeShellContentToc() {
   const tocObserver = new IntersectionObserver(
     (entries) => {
       processObservedEntries(entries);
-
-      if (!tocEntranceSettled) return;
       syncActiveEntryFromVisibility();
     },
     {
@@ -333,7 +329,7 @@ export function initHomeShellContentToc() {
   window.addEventListener(
     "resize",
     () => {
-      if (!tocEntranceSettled || !activeEntry) return;
+      if (!activeEntry) return;
       centerActiveLink(activeEntry);
       requestSyncTocProgress();
     },
@@ -373,7 +369,6 @@ export function initHomeShellContentToc() {
   window.addEventListener(
     "load",
     () => {
-      if (!tocEntranceSettled) return;
       processObservedEntries(tocObserver.takeRecords());
       syncActiveEntryFromVisibility();
       requestSyncTocProgress();
@@ -381,20 +376,7 @@ export function initHomeShellContentToc() {
     { once: true, signal: controller.signal },
   );
 
-  document.addEventListener(
-    CONTENT_TOC_REFRESH_EVENT,
-    () => {
-      tocEntranceSettled = true;
-      processObservedEntries(tocObserver.takeRecords());
-      syncActiveEntryFromVisibility();
-      requestSyncTocProgress();
-    },
-    { signal: controller.signal },
-  );
-
-  if (tocEntranceSettled) {
-    processObservedEntries(tocObserver.takeRecords());
-    syncActiveEntryFromVisibility();
-    requestSyncTocProgress();
-  }
+  processObservedEntries(tocObserver.takeRecords());
+  syncActiveEntryFromVisibility();
+  requestSyncTocProgress();
 }

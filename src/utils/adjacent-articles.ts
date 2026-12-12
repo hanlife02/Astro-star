@@ -1,12 +1,11 @@
 import type { CollectionEntry } from "astro:content";
-import { resolveContentDates } from "./content-dates";
+import {
+  resolvePublishedSectionEntries,
+  type ContentSection,
+} from "./content-archive";
 import { getGitTimestamps } from "./git-timestamps";
-import { resolveContentSlug } from "./content-slug";
-import { resolveContentTitle } from "./content-title";
-import { isPublishedContentEntry } from "./content-visibility";
 
-type SectionKey = "blog" | "note" | "project";
-type SectionEntry = CollectionEntry<SectionKey>;
+type SectionEntry = CollectionEntry<ContentSection>;
 
 export interface AdjacentArticle {
   href: string;
@@ -19,37 +18,22 @@ interface DatedArticleEntry extends AdjacentArticle {
   timestamp: number;
 }
 
-const adjacentArticlesCache = new Map<SectionKey, DatedArticleEntry[]>();
+const adjacentArticlesCache = new Map<ContentSection, DatedArticleEntry[]>();
 
-function buildDatedEntries(section: SectionKey, entries: SectionEntry[]) {
-  return entries
-    .filter(isPublishedContentEntry)
-    .map((entry) => {
-      const entrySlug = resolveContentSlug(entry.id, entry.data.routeSlug);
-      const entryContentPath =
-        entry.filePath ?? `src/content/${section}/${entry.id}.mdx`;
-      const { createdAt: entryGitCreatedAt, updatedAt: entryGitUpdatedAt } =
-        getGitTimestamps(entryContentPath);
-      const entryDates = resolveContentDates(entry.data, {
-        createdAt: entryGitCreatedAt,
-        updatedAt: entryGitUpdatedAt,
-      });
-      const entryDate = entryDates.createdAt ?? entryDates.updatedAt;
-
-      return {
-        href: `/${section}/${entrySlug}/`,
-        id: entry.id,
-        slug: entrySlug,
-        timestamp: entryDate?.getTime() ?? 0,
-        title: resolveContentTitle(entry.id, entry.data.title),
-      };
-    })
-    .filter((entry) => entry.slug && entry.timestamp > 0)
-    .sort((a, b) => b.timestamp - a.timestamp);
+function buildDatedEntries(section: ContentSection, entries: SectionEntry[]) {
+  return resolvePublishedSectionEntries(section, entries, getGitTimestamps).map(
+    ({ href, id, slug, timestamp, title }) => ({
+      href,
+      id,
+      slug,
+      timestamp,
+      title,
+    }),
+  );
 }
 
 export function getAdjacentArticles(
-  section: SectionKey,
+  section: ContentSection,
   entries: SectionEntry[],
   currentEntryId: string,
 ) {
