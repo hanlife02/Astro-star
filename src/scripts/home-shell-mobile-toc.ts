@@ -98,7 +98,11 @@ export function initHomeShellMobileToc() {
   document.addEventListener(
     "keydown",
     (event) => {
-      if (event.key !== "Escape") return;
+      if (
+        event.key !== "Escape" ||
+        !shell.classList.contains("is-mobile-toc-open")
+      )
+        return;
       closeMobileToc();
     },
     { signal: controller.signal },

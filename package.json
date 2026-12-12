@@ -1,7 +1,7 @@
 {
   "name": "Astro-star",
   "type": "module",
-  "version": "1.1.8",
+  "version": "1.1.9",
   "license": "MIT",
   "packageManager": "pnpm@11.15.1",
   "scripts": {
@@ -27,7 +27,7 @@
     "test:content-tags-output": "node --test scripts/content-tags-output.test.mjs",
     "test:fixed-page-metadata-output": "node --test scripts/fixed-page-metadata-output.test.mjs",
     "test:home-activity-output": "node --import tsx --test scripts/home-activity-output.test.mjs",
-    "test:performance-policy": "node --import tsx --test scripts/font-loading-policy.test.mjs scripts/theme-loading-policy.test.mjs scripts/theme-transition.test.mjs scripts/home-shell-header-scroll.test.mjs scripts/home-loading-policy.test.mjs scripts/codetime-loading-policy.test.mjs scripts/site-asset-policy.test.mjs scripts/home-prerender-policy.test.mjs scripts/friend-link-loading-policy.test.mjs scripts/content-code-block-policy.test.mjs scripts/content-list-policy.test.mjs scripts/content-typography-policy.test.mjs scripts/content-video-policy.test.mjs scripts/content-video-player.test.mjs scripts/content-video-loading-policy.test.mjs scripts/github-contributions.test.mjs scripts/icon-hover-policy.test.mjs scripts/inline-homepage-styles.test.mjs scripts/reload-scroll-policy.test.mjs scripts/scroll-reveal.test.mjs scripts/content-toc-history-policy.test.mjs scripts/content-image-lightbox.test.mjs",
+    "test:performance-policy": "node --import tsx --test scripts/font-loading-policy.test.mjs scripts/theme-loading-policy.test.mjs scripts/theme-transition.test.mjs scripts/home-shell-header-scroll.test.mjs scripts/home-loading-policy.test.mjs scripts/codetime-loading-policy.test.mjs scripts/site-asset-policy.test.mjs scripts/home-prerender-policy.test.mjs scripts/friend-link-loading-policy.test.mjs scripts/content-code-block-policy.test.mjs scripts/content-list-policy.test.mjs scripts/content-typography-policy.test.mjs scripts/content-video-policy.test.mjs scripts/content-video-player.test.mjs scripts/content-video-loading-policy.test.mjs scripts/github-contributions.test.mjs scripts/icon-hover-policy.test.mjs scripts/inline-homepage-styles.test.mjs scripts/reload-scroll-policy.test.mjs scripts/scroll-reveal.test.mjs scripts/content-toc-history-policy.test.mjs scripts/content-image-lightbox.test.mjs scripts/spa-interactions-cleanup.test.mjs",
     "test:deployment-policy": "node --test scripts/codetime-deployment-policy.test.mjs scripts/cdn-deployment-policy.test.mjs scripts/prod-dependencies-policy.test.mjs scripts/deploy-env-policy.test.mjs",
     "test:subscriptions": "node --import tsx --test scripts/subscriptions.test.ts",
     "format": "prettier . --write",
