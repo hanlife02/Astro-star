@@ -1,6 +1,7 @@
 ---
 import { CreativeCommons, Heart, HandCoins } from "lucide-static";
 import { site } from "../../config/site";
+import { normalizeWalinePagePath } from "../../utils/waline-page-path";
 import Icon from "../ui/Icon.astro";
 
 interface Props {
@@ -31,6 +32,7 @@ const defaultArticleActions: ArticleActionsConfig = {
 };
 
 const { articleRoutePath, walineServerURL = "" } = Astro.props as Props;
+const walinePath = normalizeWalinePagePath(articleRoutePath);
 const { license, reward } =
   (site as { articleActions?: ArticleActionsConfig }).articleActions ??
   defaultArticleActions;
@@ -55,7 +57,7 @@ const likeTitle = "点赞暂不可用";
   class="article-action-card"
   aria-label="Article actions"
   data-article-actions
-  data-waline-path={articleRoutePath}
+  data-waline-path={walinePath}
   data-waline-server-url={walineServerURL || undefined}
 >
   <div class="article-action-toolbar" role="group" aria-label="Article actions">
