@@ -86,7 +86,7 @@ const faviconType = faviconPathname.endsWith(".webp")
         : undefined;
 const faviconSizes = faviconPathname.endsWith(".svg") ? "any" : undefined;
 const openGraphType = ogType ?? "website";
-const openGraphLocale = "zh_CN";
+const openGraphLocale = documentLang === "zh-CN" ? "zh_CN" : "en_US";
 const twitterCardType = twitterCard ?? "summary_large_image";
 const initialThemeMode: ThemeMode = "system";
 const initialTheme = "light";

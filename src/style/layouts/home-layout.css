@@ -352,7 +352,9 @@
 }
 
 .signature-collapse-links a:focus-visible {
-  outline: none;
+  border-radius: 0.25rem;
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
   color: var(--line);
   transform: translateX(0.22rem);
 }
@@ -460,11 +462,16 @@
 }
 
 .mobile-nav-drawer .signature-collapse-links a:hover,
-.mobile-nav-drawer .signature-collapse-links a:focus-visible {
-  outline: none;
+.mobile-nav-drawer .signature-collapse-links a:focus-visible,
+.mobile-nav-drawer .signature-collapse-links a[data-active="true"] {
   color: var(--line);
   background: color-mix(in srgb, var(--line) 7%, transparent);
   transform: translateX(0);
+}
+
+.mobile-nav-drawer .signature-collapse-links a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
 }
 
 .nav-drawer[open] .nav-panel {
@@ -555,13 +562,11 @@
 
 .theme-btn:focus-visible,
 .search-btn:focus-visible {
-  outline: none;
   color: var(--line);
   transform: translateY(-0.08rem);
 }
 
 .hamburger:focus-visible {
-  outline: none;
   color: var(--line);
 }
 

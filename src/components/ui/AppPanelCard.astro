@@ -19,7 +19,11 @@ function isExternalLink(href?: string) {
 }
 ---
 
-<div class="app-panel-card not-content" aria-label="Application panel">
+<div
+  class="app-panel-card not-content"
+  role="group"
+  aria-label="Application panel"
+>
   <div class="app-panel-card-grid">
     {
       items.map((item) => {

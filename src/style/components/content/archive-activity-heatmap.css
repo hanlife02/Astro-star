@@ -59,7 +59,41 @@
   top: var(--archive-activity-axis-y);
   width: 0;
   height: 0;
-  outline: none;
+}
+
+.archive-activity-trigger {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  top: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+}
+
+.archive-activity-trigger:focus-visible {
+  outline: 2px solid var(--line);
+  outline-offset: 2px;
+}
+
+.archive-activity-timeline-bucket .archive-activity-trigger {
+  top: calc(-0.5 * var(--archive-activity-bar-height, 1rem));
+  width: 1rem;
+  height: calc(var(--archive-activity-bar-height, 1rem) + 0.7rem);
+}
+
+.archive-activity-heatmap[data-variant="axis"]
+  .archive-activity-timeline-month
+  .archive-activity-trigger {
+  top: calc(-0.5 * var(--archive-activity-month-bar-height, 10px));
+  width: 1rem;
+  height: calc(var(--archive-activity-month-bar-height, 10px) + 1.2rem);
 }
 
 .archive-activity-timeline-bucket::before {
@@ -109,7 +143,6 @@
   width: 0;
   height: 0;
   color: var(--archive-activity-line);
-  outline: none;
 }
 
 .archive-activity-timeline-month::before {
@@ -274,6 +307,12 @@
   text-decoration-line: none;
 }
 
+.archive-activity-tooltip-link:focus-visible {
+  border-radius: 0.25rem;
+  outline: 2px solid var(--line);
+  outline-offset: 2px;
+}
+
 .archive-activity-tooltip-date {
   color: var(--text-muted);
   font-family:
@@ -314,8 +353,9 @@
   }
 }
 
-.archive-activity-timeline-bucket:focus-within .archive-activity-tooltip,
-.archive-activity-timeline-month:focus-within .archive-activity-tooltip {
+.archive-activity-timeline-bucket[data-open="true"] .archive-activity-tooltip,
+.archive-activity-timeline-month[data-open="true"] .archive-activity-tooltip,
+.archive-activity-tooltip:focus-within {
   opacity: 1;
   pointer-events: auto;
   transform: translate(var(--archive-activity-tooltip-offset-x), 0);
