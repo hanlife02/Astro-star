@@ -62,7 +62,7 @@ jobs:
           )
 
           template_only_paths=(
-            src/content/blog/template/welcome-to-astro-star.mdx
+            src/content/blog/template
             src/content/note/thoughts/first-note.mdx
             src/content/project/astro-star-template.mdx
           )
