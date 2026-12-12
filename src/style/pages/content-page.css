@@ -4,10 +4,7 @@
 @import "../components/content/article-detail-page.css";
 @import "../components/content/collection-page.css";
 @import "../components/content/section-archive-page.css";
-@import "../components/content/not-found-page.css";
 @import "../components/content/app-panel-card.css";
-@import "../components/links/friend-feed.css";
-@import "../components/links/lost-links-panel.css";
 
 .content-page {
   width: 100%;

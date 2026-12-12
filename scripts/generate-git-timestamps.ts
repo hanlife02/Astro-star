@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   readdirSync,
   statSync,
@@ -17,13 +18,16 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CONTENT_DIR = join(ROOT, "src", "content");
 const OUT_DIR = join(ROOT, "src", "gitlog");
 const OUT_FILE = join(OUT_DIR, "git-timestamps.json");
+const GIT_LOG_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 
-interface TimestampEntry {
+export interface TimestampEntry {
   createdAt: string | null;
   updatedAt: string | null;
 }
 
 function collectFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+
   const results: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
@@ -46,39 +50,85 @@ export function resolveStatTimestamps(
   };
 }
 
-function getGitTimestamps(filePath: string): TimestampEntry {
-  try {
-    const gitLog = execFileSync(
-      "git",
-      [
-        "log",
-        "--follow",
-        "--date=iso-strict-local",
-        "--format=%ad",
-        "--",
-        filePath,
-      ],
-      {
-        cwd: ROOT,
-        encoding: "utf8",
-        env: { ...process.env, TZ: CONTENT_TIME_ZONE },
-      },
-    );
-    const timestamps = gitLog
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+export function parseBatchGitLogTimestamps(
+  gitLog: string,
+  targetKeys: Iterable<string>,
+): Map<string, TimestampEntry> {
+  const entries = new Map<string, TimestampEntry>();
+  const activePaths = new Map<string, Set<string>>();
 
-    if (timestamps.length > 0) {
-      return {
-        updatedAt: timestamps[0],
-        createdAt: timestamps[timestamps.length - 1],
-      };
-    }
-  } catch {
-    // git not available or file not tracked
+  for (const key of targetKeys) {
+    activePaths.set(key, new Set([key]));
   }
 
+  let currentCommitDate: string | null = null;
+
+  const recordTimestamp = (targets: Set<string>, commitDate: string) => {
+    for (const canonicalKey of targets) {
+      const existing = entries.get(canonicalKey);
+      if (!existing) {
+        entries.set(canonicalKey, {
+          updatedAt: commitDate,
+          createdAt: commitDate,
+        });
+      } else {
+        existing.createdAt = commitDate;
+      }
+    }
+  };
+
+  for (const rawLine of gitLog.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (line.startsWith("COMMIT:")) {
+      const parsedDate = line.slice("COMMIT:".length).trim();
+      currentCommitDate = parsedDate || null;
+      continue;
+    }
+
+    if (!currentCommitDate) continue;
+
+    const parts = line.split("\t");
+    const status = parts[0] ?? "";
+
+    if (
+      (status.startsWith("R") || status.startsWith("C")) &&
+      parts.length >= 3
+    ) {
+      const oldPath = parts[1];
+      const newPath = parts[2];
+      const targets = activePaths.get(newPath);
+
+      if (targets && targets.size > 0) {
+        recordTimestamp(targets, currentCommitDate);
+        activePaths.delete(newPath);
+
+        let oldTargets = activePaths.get(oldPath);
+        if (!oldTargets) {
+          oldTargets = new Set<string>();
+          activePaths.set(oldPath, oldTargets);
+        }
+        for (const canonicalKey of targets) {
+          oldTargets.add(canonicalKey);
+        }
+      }
+      continue;
+    }
+
+    if (parts.length >= 2) {
+      const filePath = parts[1];
+      const targets = activePaths.get(filePath);
+      if (targets && targets.size > 0 && status !== "D") {
+        recordTimestamp(targets, currentCommitDate);
+      }
+    }
+  }
+
+  return entries;
+}
+
+function getStatTimestamps(filePath: string): TimestampEntry {
   try {
     const stats = statSync(filePath);
     return resolveStatTimestamps(stats);
@@ -87,15 +137,61 @@ function getGitTimestamps(filePath: string): TimestampEntry {
   }
 }
 
-export function main() {
-  const files = collectFiles(CONTENT_DIR);
-  const result: Record<string, TimestampEntry> = {};
+export function collectGitTimestamps(
+  rootDir: string = ROOT,
+  contentDir: string = CONTENT_DIR,
+): Record<string, TimestampEntry> {
+  const files = collectFiles(contentDir);
+  const fileByKey = new Map<string, string>();
 
   for (const file of files) {
-    const key = relative(ROOT, file).replace(/\\/g, "/");
-    result[key] = getGitTimestamps(file);
+    const key = relative(rootDir, file).replace(/\\/g, "/");
+    fileByKey.set(key, file);
   }
 
+  let batchEntries = new Map<string, TimestampEntry>();
+
+  if (fileByKey.size > 0) {
+    const relativeContentDir =
+      relative(rootDir, contentDir).replace(/\\/g, "/") || ".";
+    try {
+      const gitLog = execFileSync(
+        "git",
+        [
+          "-c",
+          "core.quotepath=false",
+          "log",
+          "-M",
+          "--date=iso-strict-local",
+          "--format=COMMIT:%ad",
+          "--name-status",
+          "--",
+          relativeContentDir,
+        ],
+        {
+          cwd: rootDir,
+          encoding: "utf8",
+          env: { ...process.env, TZ: CONTENT_TIME_ZONE },
+          maxBuffer: GIT_LOG_MAX_BUFFER_BYTES,
+        },
+      );
+      batchEntries = parseBatchGitLogTimestamps(gitLog, fileByKey.keys());
+    } catch {
+      // git not available or repository has no commits yet
+    }
+  }
+
+  const result: Record<string, TimestampEntry> = {};
+
+  for (const [key, filePath] of fileByKey) {
+    result[key] = batchEntries.get(key) ?? getStatTimestamps(filePath);
+  }
+
+  return result;
+}
+
+export function main() {
+  const result = collectGitTimestamps(ROOT, CONTENT_DIR);
   mkdirSync(OUT_DIR, { recursive: true });
   writeFileSync(OUT_FILE, JSON.stringify(result, null, 2), "utf8");
 
