@@ -42,89 +42,93 @@ function toDateParts(date: Date | null) {
 <section
   class="friend-feed not-content"
   data-friend-feed="true"
+  data-friend-feed-endpoint="/api/friend-feed.json"
+  data-friend-feed-total-limit={totalLimit}
   aria-label="Friend feed"
 >
-  {
-    entries.length > 0 ? (
-      <>
-        <ol
-          class="friend-feed-list"
-          data-friend-feed-list="true"
-          data-friend-feed-initial-count={initialCount}
-          data-friend-feed-reveal-count={revealCount}
-          data-friend-feed-visible-count={initialCount}
-        >
-          {entries.map((entry, index) => {
-            const dateParts = toDateParts(entry.publishedAt);
+  <ol
+    class="friend-feed-list"
+    data-friend-feed-list="true"
+    data-friend-feed-initial-count={initialCount}
+    data-friend-feed-reveal-count={revealCount}
+    data-friend-feed-visible-count={initialCount}
+    hidden={entries.length === 0}
+  >
+    {
+      entries.map((entry, index) => {
+        const dateParts = toDateParts(entry.publishedAt);
 
-            return (
-              <li
-                class="friend-feed-item"
-                aria-hidden={index >= initialCount ? "true" : undefined}
-                data-friend-feed-item="true"
-                data-friend-feed-hidden={
-                  index >= initialCount ? "true" : undefined
-                }
-              >
-                <a
-                  class="friend-feed-link"
-                  href={entry.href}
-                  tabindex={index >= initialCount ? "-1" : undefined}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <span class="friend-feed-copy">
-                    <span class="friend-feed-author">{entry.authorName}</span>
-                    <span class="friend-feed-separator" aria-hidden="true">
-                      -
-                    </span>
-                    <span class="friend-feed-title-group">
-                      <span class="friend-feed-title">{entry.title}</span>
-                      <span class="friend-feed-link-arrow" aria-hidden="true" />
-                    </span>
-                  </span>
-                  {dateParts && (
-                    <time
-                      class="friend-feed-date"
-                      datetime={dateParts.datetime}
-                    >
-                      {dateParts.label}
-                    </time>
-                  )}
-                </a>
-              </li>
-            );
-          })}
-        </ol>
+        return (
+          <li
+            class="friend-feed-item"
+            aria-hidden={index >= initialCount ? "true" : undefined}
+            data-friend-feed-item="true"
+            data-friend-feed-hidden={index >= initialCount ? "true" : undefined}
+          >
+            <a
+              class="friend-feed-link"
+              href={entry.href}
+              tabindex={index >= initialCount ? "-1" : undefined}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span class="friend-feed-copy">
+                <span class="friend-feed-author">{entry.authorName}</span>
+                <span class="friend-feed-separator" aria-hidden="true">
+                  -
+                </span>
+                <span class="friend-feed-title-group">
+                  <span class="friend-feed-title">{entry.title}</span>
+                  <span class="friend-feed-link-arrow" aria-hidden="true" />
+                </span>
+              </span>
+              {dateParts && (
+                <time class="friend-feed-date" datetime={dateParts.datetime}>
+                  {dateParts.label}
+                </time>
+              )}
+            </a>
+          </li>
+        );
+      })
+    }
+  </ol>
 
-        {hasMoreEntries && (
-          <div class="friend-feed-actions" aria-label="Friend feed controls">
-            <button
-              class="friend-feed-control"
-              type="button"
-              data-friend-feed-more="true"
-            >
-              <span>{moreLabel}</span>
-              <span class="friend-feed-control-icon" aria-hidden="true">
-                <Icon svg={ChevronDown} />
-              </span>
-            </button>
-            <button
-              class="friend-feed-control"
-              type="button"
-              data-friend-feed-less="true"
-              hidden
-            >
-              <span>{lessLabel}</span>
-              <span class="friend-feed-control-icon" aria-hidden="true">
-                <Icon svg={ChevronUp} />
-              </span>
-            </button>
-          </div>
-        )}
-      </>
-    ) : (
-      <p class="friend-feed-empty">{emptyText}</p>
-    )
-  }
+  <div
+    class="friend-feed-actions"
+    data-friend-feed-actions="true"
+    aria-label="Friend feed controls"
+    hidden={!hasMoreEntries}
+  >
+    <button
+      class="friend-feed-control"
+      type="button"
+      data-friend-feed-more="true"
+      hidden={!hasMoreEntries}
+    >
+      <span>{moreLabel}</span>
+      <span class="friend-feed-control-icon" aria-hidden="true">
+        <Icon svg={ChevronDown} />
+      </span>
+    </button>
+    <button
+      class="friend-feed-control"
+      type="button"
+      data-friend-feed-less="true"
+      hidden
+    >
+      <span>{lessLabel}</span>
+      <span class="friend-feed-control-icon" aria-hidden="true">
+        <Icon svg={ChevronUp} />
+      </span>
+    </button>
+  </div>
+
+  <p
+    class="friend-feed-empty"
+    data-friend-feed-empty="true"
+    hidden={entries.length > 0}
+  >
+    {emptyText}
+  </p>
 </section>

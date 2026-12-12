@@ -40,15 +40,75 @@ const COMMON_FEED_PATHS = [
   "feed",
 ] as const;
 
+export const FRIEND_FEED_SUCCESS_TTL_MS = 30 * 60 * 1000;
+export const FRIEND_FEED_FAILURE_TTL_MS = 60 * 1000;
+const MAX_CACHE_ENTRIES = 200;
+
 type Feed = ReturnType<typeof parseFeed>;
 type FeedItem = Feed["items"][number];
 
-const requestCache = new Map<string, Promise<string | null>>();
-const feedCache = new Map<string, Promise<Feed | null>>();
+interface CachedPromiseEntry<T> {
+  expiresAt: number;
+  promise: Promise<T | null>;
+}
+
+const requestCache = new Map<string, CachedPromiseEntry<string>>();
+const feedCache = new Map<string, CachedPromiseEntry<Feed>>();
 
 export function clearFriendFeedCache() {
   requestCache.clear();
   feedCache.clear();
+}
+
+function getOrCreateCachedPromise<T>(
+  cache: Map<string, CachedPromiseEntry<T>>,
+  key: string,
+  loader: () => Promise<T | null>,
+): Promise<T | null> {
+  const now = Date.now();
+  const cached = cache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.promise;
+  }
+  if (cached) {
+    cache.delete(key);
+  }
+
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    for (const [existingKey, existingEntry] of cache) {
+      if (existingEntry.expiresAt <= now) {
+        cache.delete(existingKey);
+      }
+    }
+  }
+  while (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+
+  const entry: CachedPromiseEntry<T> = {
+    expiresAt: now + FRIEND_FEED_SUCCESS_TTL_MS,
+    promise: Promise.resolve(null),
+  };
+
+  entry.promise = loader().then(
+    (result) => {
+      entry.expiresAt =
+        Date.now() +
+        (result === null
+          ? FRIEND_FEED_FAILURE_TTL_MS
+          : FRIEND_FEED_SUCCESS_TTL_MS);
+      return result;
+    },
+    () => {
+      entry.expiresAt = Date.now() + FRIEND_FEED_FAILURE_TTL_MS;
+      return null;
+    },
+  );
+
+  cache.set(key, entry);
+  return entry.promise;
 }
 
 function toPositiveInteger(value: number | undefined, fallback: number) {
@@ -419,10 +479,7 @@ async function fetchText(
   if (!initialHref || !isSafePublicHttpUrl(initialHref)) return null;
 
   const cacheKey = `${accept} ${initialHref}`;
-  const cached = requestCache.get(cacheKey);
-  if (cached) return cached;
-
-  const request = (async () => {
+  return getOrCreateCachedPromise(requestCache, cacheKey, async () => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
 
@@ -476,10 +533,7 @@ async function fetchText(
     } finally {
       clearTimeout(timeout);
     }
-  })();
-
-  requestCache.set(cacheKey, request);
-  return request;
+  });
 }
 
 async function discoverFeedHrefs(
@@ -496,12 +550,12 @@ async function discoverFeedHrefs(
 }
 
 async function fetchFeed(href: string, requestTimeoutMs: number) {
-  const cached = feedCache.get(href);
-  if (cached) return cached;
+  const normalizedHref = resolveUrl(href);
+  if (!normalizedHref || !isSafePublicHttpUrl(normalizedHref)) return null;
 
-  const request = (async () => {
+  return getOrCreateCachedPromise(feedCache, normalizedHref, async () => {
     const feedText = await fetchText(
-      href,
+      normalizedHref,
       FEED_ACCEPT_HEADER,
       requestTimeoutMs,
     );
@@ -510,12 +564,15 @@ async function fetchFeed(href: string, requestTimeoutMs: number) {
     try {
       return parseFeed(feedText);
     } catch {
+      const requestEntry = requestCache.get(
+        `${FEED_ACCEPT_HEADER} ${normalizedHref}`,
+      );
+      if (requestEntry) {
+        requestEntry.expiresAt = Date.now() + FRIEND_FEED_FAILURE_TTL_MS;
+      }
       return null;
     }
-  })();
-
-  feedCache.set(href, request);
-  return request;
+  });
 }
 
 function toValidDate(date: Date | null | undefined): Date | null {

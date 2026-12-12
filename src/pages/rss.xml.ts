@@ -6,6 +6,8 @@ import { isPublishedContentEntry } from "../utils/content-visibility";
 import { buildRssItems } from "../utils/rss-items";
 import { getGitTimestamps } from "../utils/git-timestamps";
 
+export const prerender = true;
+
 const blogEntries = (await getCollection("blog")).filter(
   isPublishedContentEntry,
 );

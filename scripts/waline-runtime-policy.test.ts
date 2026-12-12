@@ -72,11 +72,16 @@ test("normalizeWalinePagePath escapes commas across homepage and content compone
 
   const [
     indexSource,
+    homeSiteStatsSource,
     walineCommentsSource,
     articleActionCardSource,
     contentMetadataSource,
   ] = await Promise.all([
     readFile(new URL("../src/pages/index.astro", import.meta.url), "utf8"),
+    readFile(
+      new URL("../src/server/home-site-stats.ts", import.meta.url),
+      "utf8",
+    ),
     readFile(
       new URL(
         "../src/components/content/WalineComments.astro",
@@ -100,10 +105,8 @@ test("normalizeWalinePagePath escapes commas across homepage and content compone
     ),
   ]);
 
-  assert.match(
-    indexSource,
-    /articlePaths:\s*activityEntries\.map\(\(entry\)\s*=>\s*normalizeWalinePagePath\(entry\.href\),?\s*\)/,
-  );
+  assert.match(indexSource, /buildHomeWalineSiteStatsPaths\(/);
+  assert.match(homeSiteStatsSource, /normalizeWalinePagePath\(article\.href\)/);
   assert.match(
     walineCommentsSource,
     /import\s*\{\s*normalizeWalinePagePath\s*\}\s*from\s*"\.\.\/\.\.\/utils\/waline-page-path";/,
