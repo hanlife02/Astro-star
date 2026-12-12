@@ -26,6 +26,7 @@ import { isPublishedFrontmatter } from "../src/utils/content-visibility.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CONTENT_DIR = join(ROOT, "src", "content");
+const GIT_TIMESTAMPS_FILE = join(ROOT, "src", "gitlog", "git-timestamps.json");
 const VALID_SECTIONS = ["blog", "note", "project"] as const;
 const ALGOLIA_RECORD_SIZE_LIMIT_BYTES = 10000;
 const MAX_ALGOLIA_RECORD_BYTES = 9500;
@@ -91,20 +92,68 @@ function collectFiles(dir: string): string[] {
   return files;
 }
 
-export function parseFrontmatter(source: string) {
-  const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---\s*/);
+type RawTimestampManifest = Record<
+  string,
+  { createdAt: string | null; updatedAt: string | null }
+>;
 
-  if (!match) {
-    return { frontmatter: {}, body: source };
+const markdownProcessor = unified().use(remarkParse);
+const mdxProcessor = unified().use(remarkParse).use(remarkMdx);
+
+let cachedGitManifestMtimeMs: number | null = null;
+let cachedGitManifest: RawTimestampManifest | null = null;
+
+function loadGitTimestampManifest(): RawTimestampManifest | null {
+  try {
+    if (!existsSync(GIT_TIMESTAMPS_FILE)) {
+      cachedGitManifestMtimeMs = null;
+      cachedGitManifest = null;
+      return null;
+    }
+
+    const { mtimeMs } = statSync(GIT_TIMESTAMPS_FILE);
+    if (cachedGitManifest && cachedGitManifestMtimeMs === mtimeMs) {
+      return cachedGitManifest;
+    }
+
+    const parsed = JSON.parse(
+      readFileSync(GIT_TIMESTAMPS_FILE, "utf8"),
+    ) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      cachedGitManifest = parsed as RawTimestampManifest;
+      cachedGitManifestMtimeMs = mtimeMs;
+      return cachedGitManifest;
+    }
+  } catch {
+    // Fall back to git/stat when the manifest is missing or malformed.
   }
 
-  const parsed = parseYaml(match[1]);
+  return null;
+}
+
+function toValidDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function parseFrontmatter(source: string) {
+  const normalized = source.replace(/^\uFEFF/, "");
+  const match = normalized.match(
+    /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/,
+  );
+
+  if (!match) {
+    return { frontmatter: {}, body: normalized };
+  }
+
+  const parsed = parseYaml(match[1] ?? "");
   const frontmatter =
     parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Frontmatter)
       : {};
 
-  return { frontmatter, body: source.slice(match[0].length) };
+  return { frontmatter, body: normalized.slice(match[0].length) };
 }
 
 function collectText(node: MdxNode, text: string[] = []) {
@@ -124,25 +173,27 @@ function collectText(node: MdxNode, text: string[] = []) {
   return text;
 }
 
-function fallbackText(source: string) {
+export function fallbackText(source: string) {
   return source
+    .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/^\s*(import|export)\s.+$/gmu, " ")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/<[^>]+>/g, " ")
-    .replace(/[>#*_~|-]/g, " ")
+    .replace(/^\s*-{3,}\s*$/gm, " ")
+    .replace(/^\s*-\s+/gm, " ")
+    .replace(/[>#*_~|]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-function extractText(source: string) {
+export function extractText(source: string, filePath?: string) {
   try {
-    const tree = unified()
-      .use(remarkParse)
-      .use(remarkMdx)
-      .parse(source) as MdxNode;
+    const processor =
+      filePath && /\.mdx$/i.test(filePath) ? mdxProcessor : markdownProcessor;
+    const tree = processor.parse(source) as MdxNode;
     return collectText(tree).join(" ").replace(/\s+/g, " ").trim();
   } catch {
     return fallbackText(source);
@@ -153,36 +204,46 @@ function byteLength(value: string) {
   return Buffer.byteLength(value, "utf8");
 }
 
-function trimToByteLimit(text: string, maxBytes: number) {
+export function trimToByteLimit(text: string, maxBytes: number) {
+  if (maxBytes <= 0) return "";
   if (byteLength(text) <= maxBytes) return text;
 
-  let result = "";
+  const chars: string[] = [];
+  let usedBytes = 0;
 
   for (const char of text) {
-    const next = `${result}${char}`;
-    if (byteLength(next) > maxBytes) break;
-    result = next;
+    const charBytes = byteLength(char);
+    if (usedBytes + charBytes > maxBytes) break;
+    chars.push(char);
+    usedBytes += charBytes;
   }
 
-  return result.trim();
+  return chars.join("").trim();
 }
 
-function splitByByteLimit(text: string, maxBytes: number) {
+export function splitByByteLimit(text: string, maxBytes: number) {
+  if (maxBytes <= 0) return [];
+
   const chunks: string[] = [];
-  let current = "";
+  let chars: string[] = [];
+  let currentBytes = 0;
 
   for (const char of text) {
-    const next = `${current}${char}`;
+    const charBytes = byteLength(char);
 
-    if (current && byteLength(next) > maxBytes) {
-      chunks.push(current.trim());
-      current = char;
+    if (chars.length > 0 && currentBytes + charBytes > maxBytes) {
+      const chunk = chars.join("").trim();
+      if (chunk) chunks.push(chunk);
+      chars = [char];
+      currentBytes = charBytes;
     } else {
-      current = next;
+      chars.push(char);
+      currentBytes += charBytes;
     }
   }
 
-  if (current.trim()) chunks.push(current.trim());
+  const tail = chars.join("").trim();
+  if (tail) chunks.push(tail);
   return chunks;
 }
 
@@ -266,7 +327,25 @@ function getLargestRecordSize(records: AlgoliaRecord[]) {
   );
 }
 
-function getGitTimestamps(filePath: string): TimestampEntry {
+export function getGitTimestamps(
+  filePath: string,
+  manifestOverride?: RawTimestampManifest | null,
+): TimestampEntry {
+  const relativeKey = relative(ROOT, filePath).replace(/\\/g, "/");
+  const manifest =
+    manifestOverride === undefined
+      ? loadGitTimestampManifest()
+      : manifestOverride;
+  const manifestEntry = manifest?.[relativeKey];
+
+  if (manifestEntry) {
+    const createdAt = toValidDate(manifestEntry.createdAt);
+    const updatedAt = toValidDate(manifestEntry.updatedAt);
+    if (createdAt || updatedAt) {
+      return { createdAt, updatedAt };
+    }
+  }
+
   try {
     const gitLog = execFileSync(
       "git",
@@ -300,7 +379,7 @@ function getGitTimestamps(filePath: string): TimestampEntry {
   try {
     const stats = statSync(filePath);
     return {
-      createdAt: stats.birthtime,
+      createdAt: stats.birthtimeMs > 0 ? stats.birthtime : stats.mtime,
       updatedAt: stats.mtime,
     };
   } catch {
@@ -352,7 +431,7 @@ export function buildRecords() {
         frontmatter,
         getGitTimestamps(filePath),
       );
-      const text = extractText(body);
+      const text = extractText(body, filePath);
       const tags = normalizeContentTags(frontmatter.tags).map(
         (tag) => tag.label,
       );
