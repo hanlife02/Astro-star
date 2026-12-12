@@ -321,7 +321,7 @@ export function initHomeShellContentToc() {
         });
 
         if (history.replaceState) {
-          history.replaceState(null, "", `#${entry.heading.id}`);
+          history.replaceState(history.state, "", `#${entry.heading.id}`);
         }
 
         setActiveEntry(entry, "auto", true);
