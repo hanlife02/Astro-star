@@ -24,6 +24,7 @@ function createLightbox() {
   lightbox.hidden = true;
   lightbox.setAttribute("role", "dialog");
   lightbox.setAttribute("aria-modal", "true");
+  lightbox.setAttribute("aria-label", "Image preview");
 
   const backdrop = document.createElement("button");
   backdrop.className = "content-image-lightbox-backdrop";

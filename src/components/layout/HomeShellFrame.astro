@@ -39,7 +39,25 @@ const {
   shellStyle = "",
   shellVariant = "default",
 } = Astro.props as Props;
-const pathname = Astro.url.pathname;
+const normalizeNavPath = (path: string) => {
+  const trimmed = path.replace(/^\/+|\/+$/g, "");
+  return trimmed ? `/${trimmed}/` : "/";
+};
+const normalizedPathname = normalizeNavPath(Astro.url.pathname);
+const navItems = foldedNavItems.map((item) => {
+  const normalizedHref = normalizeNavPath(item.href);
+  const isCurrentPage = normalizedPathname === normalizedHref;
+  const isActiveSection =
+    normalizedHref === "/"
+      ? normalizedPathname === "/"
+      : normalizedPathname.startsWith(normalizedHref);
+
+  return {
+    ...item,
+    isActiveSection,
+    isCurrentPage,
+  };
+});
 ---
 
 <div
@@ -56,7 +74,7 @@ const pathname = Astro.url.pathname;
       <span class="header-star-field" aria-hidden="true">
         <span></span><span></span><span></span><span></span><span></span>
       </span>
-      <div class="wire-box signature-area" aria-label="Signature area">
+      <div class="wire-box signature-area">
         <div class="signature-stack">
           <slot name="signature" />
         </div>
@@ -65,14 +83,12 @@ const pathname = Astro.url.pathname;
       <nav class="desktop-top-nav" aria-label="Main navigation">
         <ul class="top-nav-links">
           {
-            foldedNavItems.map((item) => (
+            navItems.map((item) => (
               <li>
                 <a
                   href={item.href}
-                  aria-current={pathname === item.href ? "page" : undefined}
-                  data-active={
-                    pathname.startsWith(item.href) ? "true" : undefined
-                  }
+                  aria-current={item.isCurrentPage ? "page" : undefined}
+                  data-active={item.isActiveSection ? "true" : undefined}
                   data-astro-prefetch
                 >
                   {item.label}
@@ -84,7 +100,7 @@ const pathname = Astro.url.pathname;
         <slot name="side-nav" />
       </nav>
 
-      <div class="wire-box header-actions" aria-label="Actions area">
+      <div class="wire-box header-actions">
         <div class="theme-switcher" role="group" aria-label="Theme switcher">
           <button
             type="button"
@@ -142,11 +158,12 @@ const pathname = Astro.url.pathname;
           <nav class="wire-box nav-panel" aria-label="Mobile navigation area">
             <ul class="signature-collapse-links">
               {
-                foldedNavItems.map((item) => (
+                navItems.map((item) => (
                   <li>
                     <a
                       href={item.href}
-                      aria-label={item.label}
+                      aria-current={item.isCurrentPage ? "page" : undefined}
+                      data-active={item.isActiveSection ? "true" : undefined}
                       data-astro-prefetch
                     >
                       {item.label}
@@ -182,6 +199,7 @@ const pathname = Astro.url.pathname;
 
   <div
     class="floating-action-stack"
+    role="group"
     aria-label="Page controls"
     data-home-shell-fab
   >
@@ -217,14 +235,13 @@ const pathname = Astro.url.pathname;
       <div
         id="home-shell-search"
         class="home-shell-search-root"
-        aria-hidden="true"
         data-home-shell-search-container
       />
     )
   }
 
   <footer class="home-footer">
-    <div class="wire-box footer-info" aria-label="Footer info area">
+    <div class="wire-box footer-info">
       <slot name="footer-info" />
     </div>
 

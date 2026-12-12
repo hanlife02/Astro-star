@@ -11,6 +11,7 @@ import { resolveContentSlug } from "../../../utils/content-slug";
 import {
   formatContentDate,
   getContentYear,
+  toContentIsoString,
 } from "../../../utils/content-time-zone";
 import { resolveContentTitle } from "../../../utils/content-title";
 import { isPublishedContentEntry } from "../../../utils/content-visibility";
@@ -30,6 +31,7 @@ interface ContentEntryMeta {
 
 interface ArchiveArticleItem {
   createdAt: Date;
+  createdAtIso: string;
   createdLabel: string;
   href: string;
   title: string;
@@ -123,6 +125,7 @@ const articles = datedEntries
     const routeSlug = resolveContentSlug(entry.id, entry.data.routeSlug);
     return {
       createdAt: publishedAt,
+      createdAtIso: toContentIsoString(publishedAt),
       createdLabel: formatContentDate(publishedAt),
       href: `/${sectionKey}/${routeSlug}/`,
       title: resolveContentTitle(entry.id, entry.data.title),
