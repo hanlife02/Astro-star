@@ -1,5 +1,5 @@
 ---
-order: 40
+order: 50
 ---
 
 Note: This page is AIGC, for reference only (since there are many ways to configure reverse proxy, feel free to search on your own).

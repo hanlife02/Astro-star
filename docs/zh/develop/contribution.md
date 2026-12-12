@@ -20,6 +20,8 @@ order: 10
 
 ## 本地开发流程
 
+环境要求：**Node.js `>= 22`**、**pnpm `11.15.x`**、**Astro `7.4.x`（`7.x`）**。
+
 ```bash
 git clone https://github.com/hanlife02/Astro-star.git
 cd Astro-star
@@ -27,11 +29,16 @@ pnpm install
 pnpm dev
 ```
 
-提交前建议至少运行：
+常用校验命令分工：
+
+- `pnpm check:types`：仅执行 Astro 与 TypeScript 类型检查。
+- `pnpm check`：依次执行 `check:types`、`format:check`、`build` 以及内容/资源/依赖审计。
+- `pnpm verify`：在 `pnpm check` 基础上运行全部自动化测试套件。
+
+提交 PR 前建议运行：
 
 ```bash
-pnpm check
-pnpm build
+pnpm verify
 ```
 
 ## 贡献原则

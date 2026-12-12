@@ -6,9 +6,9 @@
 
 **一个把博客、笔记、项目展示、评论和友链放在一起的开源 Astro 个人网站主题。**
 
-[![Astro](https://img.shields.io/badge/Astro-6.x-ff5d01?style=flat-square&logo=astro&logoColor=white)](https://astro.build)
+[![Astro](https://img.shields.io/badge/Astro-7.x-ff5d01?style=flat-square&logo=astro&logoColor=white)](https://astro.build)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
-[![pnpm](https://img.shields.io/badge/pnpm-10.30.x-f69220?style=flat-square&logo=pnpm&logoColor=white)](https://pnpm.io)
+[![pnpm](https://img.shields.io/badge/pnpm-11.15.x-f69220?style=flat-square&logo=pnpm&logoColor=white)](https://pnpm.io)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](./LICENSE)
 [![PRs](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)](./CONTRIBUTING.md)
 
@@ -39,11 +39,11 @@
 
 ```text
 /
-├── public/                 # 静态资源、头像、站点图标、文章图片
+├── public/                 # 静态资源、头像、站点图标、赞赏二维码
 ├── scripts/                # 配置迁移、索引同步和构建辅助脚本
 ├── src/
 │   ├── components/         # 可复用组件
-│   ├── config/             # 站点、友链数据和搜索配置
+│   ├── config/             # 站点、社交链接、友链数据和搜索配置
 │   ├── content/            # blog / note / project / page 内容集合
 │   ├── layouts/            # 页面布局
 │   ├── pages/              # 路由页面和 API
@@ -74,13 +74,13 @@
 
 欢迎从小改动开始。一个清晰的 Issue、一张移动端截图、一个可复现的 Bug、一个更顺手的组件，都能让这个主题更像一个可长期维护的社区项目。
 
-提交 PR 前建议运行：
+提交 PR 前建议运行全量验证：
 
 ```bash
-pnpm check
-pnpm format:check
-pnpm build
+pnpm verify
 ```
+
+其中 `pnpm check:types` 仅执行 Astro / TypeScript 类型检查；`pnpm check` 会依次执行类型检查、Prettier 格式检查、生产构建以及内容/资源/依赖审计；`pnpm verify` 则在 `pnpm check` 基础上运行全部自动化测试。
 
 核心约定请看 [CONTRIBUTING.md](./CONTRIBUTING.md)。最重要的几条是：组件不硬编码业务内容，样式放在 `src/style/`，移动端优先，密钥不进入源码。
 
