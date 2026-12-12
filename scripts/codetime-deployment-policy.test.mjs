@@ -34,7 +34,12 @@ test("CodeTime token remains available to runtime API routes", () => {
 
   assert.match(
     runtimeEnvStep,
-    /^\s+echo "CODETIME_TOKEN=\$\{\{ secrets\.CODETIME_TOKEN \}\}"$/m,
-    "the deployed server environment must receive CODETIME_TOKEN",
+    /^\s+CODETIME_TOKEN: \$\{\{ secrets\.CODETIME_TOKEN \}\}$/m,
+    "the runtime env deploy step must receive CODETIME_TOKEN via step env",
+  );
+  assert.match(
+    runtimeEnvStep,
+    /"CODETIME_TOKEN"/,
+    "the deployed server .env payload must include CODETIME_TOKEN",
   );
 });
