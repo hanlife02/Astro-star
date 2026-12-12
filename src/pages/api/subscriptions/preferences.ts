@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { APIRoute } from "astro";
 import { site } from "../../../config/site";
 import {
@@ -16,6 +17,24 @@ function reply(data: object, status = 200) {
   });
 }
 
+function getClientKey(context: Parameters<APIRoute>[0]) {
+  const forwarded = context.request.headers
+    .get("x-forwarded-for")
+    ?.split(",")[0]
+    ?.trim();
+  const realIp = context.request.headers.get("x-real-ip")?.trim();
+  let directIp: string | undefined;
+  try {
+    directIp = context.clientAddress?.trim();
+  } catch {
+    directIp = undefined;
+  }
+  const raw = (forwarded || realIp || directIp || "local")
+    .replace(/^::ffff:/i, "")
+    .toLowerCase();
+  return createHash("sha256").update(raw).digest("hex");
+}
+
 export const GET: APIRoute = () => {
   const { smtp, bark, telegram } = getSubscriptionSettings();
   return reply({
@@ -25,7 +44,8 @@ export const GET: APIRoute = () => {
   });
 };
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async (context) => {
+  const { request } = context;
   if (
     request.headers.get("content-type")?.split(";")[0] !==
     "application/x-www-form-urlencoded"
@@ -101,18 +121,24 @@ export const POST: APIRoute = async ({ request }) => {
       400,
     );
   }
-  const address =
-    action === "email"
-      ? destination.replace(
-          /@([^@]+)$/,
-          (_, domain: string) => `@${domain.toLowerCase()}`,
-        )
-      : destination;
+  const address = action === "email" ? destination.toLowerCase() : destination;
+  const clientKey = getClientKey(context);
   const store = getSubscriptionStore();
   const target =
     action === "email" ? "This email address" : "This Bark device key";
   if (form.get("intent") === "unsubscribe") {
-    const link = store.requestUnsubscribeLink(action, address);
+    const link = store.requestUnsubscribeLink(
+      action,
+      address,
+      undefined,
+      clientKey,
+    );
+    if (link.status === "rate-limited") {
+      return reply(
+        { message: "Too many subscription requests. Please try again later." },
+        429,
+      );
+    }
     if (link.status === "inactive")
       return reply({ message: `${target} has no active subscription.` });
     const inbox = action === "email" ? "your email" : "Bark";
@@ -129,6 +155,7 @@ export const POST: APIRoute = async ({ request }) => {
         manageUrl: action === "email" ? url : undefined,
       });
     } catch {
+      store.releaseUnsubscribeRequest(link.token);
       return reply(
         {
           message: `We couldn’t send the link. You can also use a previous subscription link in ${inbox}.`,
@@ -139,13 +166,24 @@ export const POST: APIRoute = async ({ request }) => {
     return reply({ message: `Check ${inbox} for your unsubscribe link.` });
   }
 
-  const pending = store.requestConfirmation(action, address);
-  if (pending?.confirmed)
+  const pending = store.requestConfirmation(
+    action,
+    address,
+    undefined,
+    clientKey,
+  );
+  if (pending.status === "rate-limited") {
+    return reply(
+      { message: "Too many subscription requests. Please try again later." },
+      429,
+    );
+  }
+  if (pending.status === "confirmed")
     return reply({
       message: `${target} is already subscribed.`,
       next: "request-unsubscribe",
     });
-  if (pending) {
+  if (pending.status === "pending") {
     try {
       await sendSubscriptionMessage(settings, action, address, {
         title: "Confirm Subscription",
@@ -153,7 +191,15 @@ export const POST: APIRoute = async ({ request }) => {
         url: subscriptionLink(pending.token),
       });
     } catch {
+      store.releaseConfirmationRequest(action, address, pending.token);
       console.warn(`Subscription confirmation could not be sent (${action}).`);
+      return reply(
+        {
+          message:
+            "We couldn’t send the confirmation link. Please try again later.",
+        },
+        503,
+      );
     }
   }
   return reply({

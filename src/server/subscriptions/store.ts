@@ -34,8 +34,12 @@ export type Delivery = QueuedDelivery &
 const minute = 60_000;
 const linkCooldown = 15 * minute;
 const confirmationLifetime = 24 * 60 * minute;
+const clientRequestLimit = 15;
+const globalRequestLimit = 200;
 const isToken = (token: string) => /^[a-zA-Z0-9_-]{43}$/.test(token);
 const newToken = () => randomBytes(32).toString("base64url");
+const normalizeDestination = (channel: Channel, destination: string) =>
+  channel === "email" ? destination.toLowerCase() : destination;
 
 export function openSubscriptionStore(path: string) {
   if (path !== ":memory:") {
@@ -55,7 +59,10 @@ export function openSubscriptionStore(path: string) {
       requested_at INTEGER NOT NULL,
       UNIQUE (channel, destination)
     );
-    CREATE TABLE IF NOT EXISTS opt_in_requests (requested_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS opt_in_requests (
+      requested_at INTEGER NOT NULL,
+      client_key TEXT NOT NULL DEFAULT ''
+    );
     CREATE TABLE IF NOT EXISTS unsubscribe_link_requests (
       token TEXT PRIMARY KEY REFERENCES subscriptions (token) ON DELETE CASCADE,
       requested_at INTEGER NOT NULL
@@ -81,6 +88,22 @@ export function openSubscriptionStore(path: string) {
       attempts INTEGER NOT NULL DEFAULT 0
     );
   `);
+  const optInColumns = db
+    .prepare("PRAGMA table_info(opt_in_requests)")
+    .all() as { name: string }[];
+  if (!optInColumns.some((column) => column.name === "client_key")) {
+    db.exec(
+      "ALTER TABLE opt_in_requests ADD COLUMN client_key TEXT NOT NULL DEFAULT ''",
+    );
+  }
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS opt_in_requests_client ON opt_in_requests (client_key, requested_at)",
+  );
+
+  const previousPending = new Map<
+    string,
+    { token: string; requested_at: number }
+  >();
 
   function transaction<T>(run: () => T): T {
     db.exec("BEGIN IMMEDIATE");
@@ -106,20 +129,36 @@ export function openSubscriptionStore(path: string) {
   function findSubscription(channel: Channel, destination: string) {
     return db
       .prepare(
-        "SELECT * FROM subscriptions WHERE channel = ? AND destination = ?",
+        `
+        SELECT * FROM subscriptions
+        WHERE channel = ?
+          AND (channel != 'email' OR lower(destination) = lower(?))
+          AND (channel = 'email' OR destination = ?)
+        ORDER BY confirmed_at IS NULL, requested_at DESC
+        LIMIT 1
+      `,
       )
-      .get(channel, destination) as Subscription | undefined;
+      .get(channel, destination, destination) as Subscription | undefined;
   }
 
-  function reserveLinkRequest(now: number) {
+  function reserveLinkRequest(now: number, clientKey: string) {
+    const key = clientKey || "local";
     db.prepare("DELETE FROM opt_in_requests WHERE requested_at <= ?").run(
       now - 60 * minute,
     );
-    const count = db
+    const clientCount = db
+      .prepare(
+        "SELECT count(*) AS total FROM opt_in_requests WHERE client_key = ?",
+      )
+      .get(key) as { total: number | bigint };
+    if (Number(clientCount.total) >= clientRequestLimit) return false;
+    const globalCount = db
       .prepare("SELECT count(*) AS total FROM opt_in_requests")
-      .get()!;
-    if (Number(count.total) >= 50) return false;
-    db.prepare("INSERT INTO opt_in_requests VALUES (?)").run(now);
+      .get() as { total: number | bigint };
+    if (Number(globalCount.total) >= globalRequestLimit) return false;
+    db.prepare(
+      "INSERT INTO opt_in_requests (requested_at, client_key) VALUES (?, ?)",
+    ).run(now, key);
     return true;
   }
 
@@ -154,40 +193,147 @@ export function openSubscriptionStore(path: string) {
     );
   }
 
+  function requestConfirmation(
+    channel: "email" | "bark",
+    destination: string,
+    now?: number,
+  ): { token: string; confirmed: boolean } | undefined;
+  function requestConfirmation(
+    channel: "email" | "bark",
+    destination: string,
+    now: number | undefined,
+    clientKey: string,
+  ):
+    | { status: "rate-limited" }
+    | { status: "cooldown" }
+    | { status: "confirmed"; token: string; confirmed: true }
+    | { status: "pending"; token: string; confirmed: false };
+  function requestConfirmation(
+    channel: "email" | "bark",
+    destination: string,
+    now = Date.now(),
+    clientKey?: string,
+  ) {
+    const detailed = clientKey !== undefined;
+    const normalized = normalizeDestination(channel, destination);
+    return transaction(() => {
+      if (!reserveLinkRequest(now, clientKey || "local"))
+        return detailed ? ({ status: "rate-limited" } as const) : undefined;
+      const existing = findSubscription(channel, normalized);
+      if (existing?.confirmed_at != null) {
+        return detailed
+          ? ({
+              status: "confirmed",
+              token: existing.token,
+              confirmed: true,
+            } as const)
+          : { token: existing.token, confirmed: true };
+      }
+      if (existing && now - existing.requested_at < linkCooldown)
+        return detailed ? ({ status: "cooldown" } as const) : undefined;
+
+      const token = newToken();
+      if (existing && existing.requested_at > now - confirmationLifetime) {
+        if (previousPending.size >= 256) {
+          const oldest = previousPending.keys().next().value;
+          if (oldest) previousPending.delete(oldest);
+        }
+        previousPending.set(token, {
+          token: existing.token,
+          requested_at: existing.requested_at,
+        });
+      }
+      db.prepare(
+        `
+        DELETE FROM subscriptions
+        WHERE channel = ?
+          AND confirmed_at IS NULL
+          AND token != ?
+          AND (channel != 'email' OR lower(destination) = lower(?))
+          AND (channel = 'email' OR destination = ?)
+      `,
+      ).run(channel, existing?.token ?? "", normalized, normalized);
+      if (existing) {
+        db.prepare(
+          "UPDATE subscriptions SET token = ?, destination = ?, requested_at = ? WHERE token = ?",
+        ).run(token, normalized, now, existing.token);
+      } else {
+        db.prepare(
+          "INSERT INTO subscriptions (token, channel, destination, requested_at) VALUES (?, ?, ?, ?)",
+        ).run(token, channel, normalized, now);
+      }
+      return detailed
+        ? ({ status: "pending", token, confirmed: false } as const)
+        : { token, confirmed: false };
+    });
+  }
+
   return {
     close: () => db.close(),
     getSubscription,
-    requestConfirmation(
+    requestConfirmation,
+    releaseConfirmationRequest(
       channel: "email" | "bark",
       destination: string,
-      now = Date.now(),
+      token: string,
     ) {
+      if (!isToken(token)) return false;
+      const normalized = normalizeDestination(channel, destination);
       return transaction(() => {
-        const existing = findSubscription(channel, destination);
-        if (existing?.confirmed_at != null)
-          return { token: existing.token, confirmed: true };
-        if (existing && now - existing.requested_at < linkCooldown) return;
-        if (!reserveLinkRequest(now)) return;
-
-        const token = newToken();
-        db.prepare(
-          `
-          INSERT INTO subscriptions (token, channel, destination, requested_at)
-          VALUES (?, ?, ?, ?)
-          ON CONFLICT (channel, destination) DO UPDATE
-          SET token = excluded.token, requested_at = excluded.requested_at
-        `,
-        ).run(token, channel, destination, now);
-        return { token, confirmed: false };
+        const previous = previousPending.get(token);
+        previousPending.delete(token);
+        if (previous) {
+          return (
+            db
+              .prepare(
+                `
+                UPDATE subscriptions
+                SET token = ?, destination = ?, requested_at = ?
+                WHERE token = ?
+                  AND channel = ?
+                  AND (channel != 'email' OR lower(destination) = lower(?))
+                  AND (channel = 'email' OR destination = ?)
+                  AND confirmed_at IS NULL
+              `,
+              )
+              .run(
+                previous.token,
+                normalized,
+                previous.requested_at,
+                token,
+                channel,
+                normalized,
+                normalized,
+              ).changes === 1
+          );
+        }
+        return (
+          db
+            .prepare(
+              `
+              DELETE FROM subscriptions
+              WHERE token = ?
+                AND channel = ?
+                AND (channel != 'email' OR lower(destination) = lower(?))
+                AND (channel = 'email' OR destination = ?)
+                AND confirmed_at IS NULL
+            `,
+            )
+            .run(token, channel, normalized, normalized).changes === 1
+        );
       });
     },
     requestUnsubscribeLink(
       channel: "email" | "bark",
       destination: string,
       now = Date.now(),
+      clientKey = "local",
     ) {
+      const normalized = normalizeDestination(channel, destination);
       return transaction(() => {
-        const existing = findSubscription(channel, destination);
+        if (!reserveLinkRequest(now, clientKey))
+          return { status: "rate-limited" } as const;
+        const existing = findSubscription(channel, normalized);
         if (existing?.confirmed_at == null)
           return { status: "inactive" } as const;
         const recent = db
@@ -195,16 +341,24 @@ export function openSubscriptionStore(path: string) {
             "SELECT 1 FROM unsubscribe_link_requests WHERE token = ? AND requested_at > ?",
           )
           .get(existing.token, now - linkCooldown);
-        if (recent || !reserveLinkRequest(now))
-          return { status: "limited" } as const;
+        if (recent) return { status: "limited" } as const;
         db.prepare(
           "INSERT OR REPLACE INTO unsubscribe_link_requests (token, requested_at) VALUES (?, ?)",
         ).run(existing.token, now);
         return { status: "ready", token: existing.token } as const;
       });
     },
+    releaseUnsubscribeRequest(token: string) {
+      if (!isToken(token)) return false;
+      return (
+        db
+          .prepare("DELETE FROM unsubscribe_link_requests WHERE token = ?")
+          .run(token).changes === 1
+      );
+    },
     confirmSubscription(token: string, now = Date.now()) {
       if (!isToken(token)) return false;
+      previousPending.delete(token);
       return transaction(() => {
         const updated = db
           .prepare(
