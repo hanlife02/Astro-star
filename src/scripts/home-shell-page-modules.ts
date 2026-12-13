@@ -81,6 +81,39 @@ const HOME_SHELL_PAGE_MODULES = [
     },
   },
   {
+    name: "home-background",
+    selector: ".snow-bg__canvas",
+    load: async () => {
+      const module = await import("./home-shell-home-background");
+      return {
+        initialize: module.initHomeShellHomeBackground,
+        cleanup: module.cleanupHomeShellHomeBackground,
+      };
+    },
+  },
+  {
+    name: "code-rain-background",
+    selector: ".coderain__canvas",
+    load: async () => {
+      const module = await import("./home-shell-code-rain-background");
+      return {
+        initialize: module.initHomeShellCodeRainBackground,
+        cleanup: module.cleanupHomeShellCodeRainBackground,
+      };
+    },
+  },
+  {
+    name: "content-background",
+    selector: ".content-bg__canvas",
+    load: async () => {
+      const module = await import("./home-shell-content-background");
+      return {
+        initialize: module.initHomeShellContentBackground,
+        cleanup: module.cleanupHomeShellContentBackground,
+      };
+    },
+  },
+  {
     name: "constellation-background",
     selector: ".constellation-bg__canvas",
     load: async () => {
