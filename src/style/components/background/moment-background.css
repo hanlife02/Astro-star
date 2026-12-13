@@ -1,0 +1,34 @@
+.moment-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+  background-color: #ffffff;
+  --moment-bg-ink: #12161f;
+}
+
+.moment-bg__canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  transform: translateZ(0);
+}
+
+:root[data-theme="dark"] .moment-bg {
+  background-color: #000000;
+  --moment-bg-ink: #f0f5ff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .moment-bg__canvas {
+    opacity: 0.78;
+  }
+}
+
+@media (forced-colors: active) {
+  .moment-bg__canvas {
+    display: none !important;
+  }
+}

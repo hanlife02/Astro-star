@@ -67,6 +67,7 @@ site: {
     { label: 'Blog', href: '/blog/' },
     { label: 'Note', href: '/note/' },
     { label: 'Project', href: '/project/' },
+    { label: 'Moment', href: '/moment/' },
     { label: 'Links', href: '/links/' }
   ]
 }

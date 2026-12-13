@@ -85,6 +85,7 @@ export default defineConfig({
     inlineHomepageStylesIntegration(),
     mdx(),
     sitemap({
+      customPages: [new URL("/moment/", site.site.url).toString()],
       serialize: createSitemapLastmodSerializer(site.site.url),
     }),
   ],

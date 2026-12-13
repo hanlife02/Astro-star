@@ -136,17 +136,18 @@ if: >-
 
 #### 可选 Repository Secrets（`Actions -> Secrets`）
 
-| Secret                                  | 默认值 | 说明                                                                    |
-| --------------------------------------- | ------ | ----------------------------------------------------------------------- |
-| `WALINE_SERVER_URL`                     | 空     | Waline 评论服务地址（也兼容 `PUBLIC_WALINE_SERVER_URL`）                |
-| `GH_TOKEN`                              | 空     | 仓库卡片 API 运行时使用的只读 GitHub PAT，部署时写入服务器 `.env`       |
-| `CODETIME_TOKEN`                        | 空     | 首页预渲染与运行时 API 使用的 CodeTime 令牌，部署时写入服务器 `.env`    |
-| `ALGOLIA_ADMIN_API_KEY`                 | 空     | `pnpm run algolia:sync` 使用的 Algolia 管理密钥                         |
-| `ALGOLIA_WRITE_API_KEY`                 | 空     | `pnpm run algolia:sync` 使用的 Algolia 写入密钥                         |
-| `SUBSCRIPTIONS_SMTP_PASSWORD`           | 空     | 邮件订阅的 SMTP 密码（需与 `SUBSCRIPTIONS_SMTP_USER` 成对配置）         |
-| `SUBSCRIPTIONS_TELEGRAM_BOT_TOKEN`      | 空     | 从 `@BotFather` 获取的 Telegram 订阅机器人 Token                        |
-| `SUBSCRIPTIONS_TELEGRAM_WEBHOOK_SECRET` | 空     | 用于校验 Telegram Webhook 请求来源的随机密钥字符串                      |
-| `ACTIONS_PAT`                           | 空     | 上游维护者跨仓库触发文档部署或同步 `Ethan` 分支使用；普通 fork 无需配置 |
+| Secret                                  | 默认值 | 说明                                                                               |
+| --------------------------------------- | ------ | ---------------------------------------------------------------------------------- |
+| `WALINE_SERVER_URL`                     | 空     | Waline 评论服务地址（也兼容 `PUBLIC_WALINE_SERVER_URL`）                           |
+| `GH_TOKEN`                              | 空     | 仓库卡片 API 运行时使用的只读 GitHub PAT，部署时写入服务器 `.env`                  |
+| `CODETIME_TOKEN`                        | 空     | 首页预渲染与运行时 API 使用的 CodeTime 令牌，部署时写入服务器 `.env`               |
+| `ALGOLIA_ADMIN_API_KEY`                 | 空     | `pnpm run algolia:sync` 使用的 Algolia 管理密钥                                    |
+| `ALGOLIA_WRITE_API_KEY`                 | 空     | `pnpm run algolia:sync` 使用的 Algolia 写入密钥                                    |
+| `SUBSCRIPTIONS_SMTP_PASSWORD`           | 空     | 邮件订阅的 SMTP 密码（需与 `SUBSCRIPTIONS_SMTP_USER` 成对配置）                    |
+| `SUBSCRIPTIONS_TELEGRAM_BOT_TOKEN`      | 空     | 从 `@BotFather` 获取的 Telegram 订阅机器人 Token                                   |
+| `SUBSCRIPTIONS_TELEGRAM_WEBHOOK_SECRET` | 空     | 用于校验 Telegram Webhook 请求来源的随机密钥字符串                                 |
+| `MOMENT_ADMIN_SECRET`                   | 空     | 首次在 `/moment/#upload` 绑定 iPhone Face ID 通行密钥的管理员初始口令（至少 8 位） |
+| `ACTIONS_PAT`                           | 空     | 上游维护者跨仓库触发文档部署或同步 `Ethan` 分支使用；普通 fork 无需配置            |
 
 GitHub Actions 会自动提供仅限当前工作流使用的 `github.token`，无需在 Secrets 中手动创建。`GH_TOKEN` 应使用独立的只读 PAT，不要与具有仓库写权限的 `ACTIONS_PAT` 共用同一个令牌。
 
@@ -168,6 +169,7 @@ GitHub Actions 会自动提供仅限当前工作流使用的 `github.token`，�
 | `SUBSCRIPTIONS_SMTP_FROM`             | 空                                    | 订阅邮件发件人地址（例如 `Astro-star <mail@example.com>`）        |
 | `SUBSCRIPTIONS_SMTP_USER`             | 空                                    | SMTP 登录用户名（需与 `SUBSCRIPTIONS_SMTP_PASSWORD` 成对配置）    |
 | `SUBSCRIPTIONS_TELEGRAM_BOT_USERNAME` | 空                                    | Telegram 机器人用户名（不含 `@`，5--32 位字母、数字或下划线字符） |
+| `MOMENT_DATA_DIR`                     | `.moments`                            | 保存瞬间相册通行密钥 SQLite 数据库与上传 WebP 图片的持久化目录    |
 
 > 提示：如果只修改了 Secrets 或 Variables 而未改动代码，可在 GitHub **Actions** 页面手动触发一次 **Build & Deploy**（`Run workflow`），以跳过源码哈希缓存并将新配置下发到服务器。
 

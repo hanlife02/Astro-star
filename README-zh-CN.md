@@ -44,7 +44,7 @@
 ├── src/
 │   ├── components/         # 可复用组件
 │   ├── config/             # 站点、社交链接、友链数据和搜索配置
-│   ├── content/            # blog / note / project / page 内容集合
+│   ├── content/            # blog / note / project / moment / page 内容集合
 │   ├── layouts/            # 页面布局
 │   ├── pages/              # 路由页面和 API
 │   ├── scripts/            # 浏览器端交互脚本
@@ -64,6 +64,7 @@
 | `/blog`    | 博客 |
 | `/note`    | 笔记 |
 | `/project` | 项目 |
+| `/moment`  | 瞬间 |
 | `/links`   | 友链 |
 
 ## 介绍与部署

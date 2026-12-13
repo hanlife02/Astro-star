@@ -129,6 +129,7 @@ jobs:
             --exclude='.env.subscriptions' \
             --exclude='.env.subscriptions.json' \
             --exclude='/.subscriptions/' \
+            --exclude='/.moments/' \
             -e "ssh -i ~/.ssh/deploy_key -p ${{ env.SSH_PORT }}" \
             dist/ package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc ecosystem.config.cjs server-start.mjs subscriptions-env.mjs register-telegram-webhook.mjs \
             ${{ env.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ env.DEPLOY_PATH }}/
@@ -141,6 +142,8 @@ jobs:
           PUBLIC_WALINE_SERVER_URL: ${{ secrets.PUBLIC_WALINE_SERVER_URL || secrets.WALINE_SERVER_URL || vars.PUBLIC_WALINE_SERVER_URL || vars.WALINE_SERVER_URL }}
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
           CODETIME_TOKEN: ${{ secrets.CODETIME_TOKEN }}
+          MOMENT_ADMIN_SECRET: ${{ secrets.MOMENT_ADMIN_SECRET }}
+          MOMENT_DATA_DIR: ${{ vars.MOMENT_DATA_DIR }}
         run: |
           set -o pipefail
           node -e '
@@ -150,6 +153,8 @@ jobs:
               "PUBLIC_WALINE_SERVER_URL",
               "GH_TOKEN",
               "CODETIME_TOKEN",
+              "MOMENT_ADMIN_SECRET",
+              "MOMENT_DATA_DIR",
             ];
             const formatValue = (raw = "") => {
               const value = raw.replace(/\r\n?/g, "\n");

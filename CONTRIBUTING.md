@@ -51,6 +51,7 @@ src/
 │   ├── blog/         # 长篇博客
 │   ├── note/         # 短篇笔记
 │   ├── project/      # 项目展示
+│   ├── moment/       # 瞬间相册
 │   └── page/         # About / Links 等固定页面内容
 ├── layouts/          # 页面布局（BaseLayout, HomeLayout）
 ├── pages/            # 路由页面
@@ -62,7 +63,7 @@ src/
 └── utils/            # 工具函数
 ```
 
-### 固定的 6 条顶级路由
+### 固定的 7 条顶级路由
 
 | 路径       | 说明     |
 | ---------- | -------- |
@@ -71,6 +72,7 @@ src/
 | `/blog`    | 博客列表 |
 | `/note`    | 笔记列表 |
 | `/project` | 项目列表 |
+| `/moment`  | 瞬间相册 |
 | `/links`   | 友链     |
 
 ## 核心开发原则
