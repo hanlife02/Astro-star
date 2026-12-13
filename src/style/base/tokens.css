@@ -275,9 +275,12 @@ body {
   }
 
   .content-bg::after,
+  .content-bg__canvas,
   .snow-bg::before,
   .snow-bg::after,
+  .snow-bg__canvas,
   .coderain__drop,
+  .coderain__canvas,
   .constellation-bg__canvas {
     display: none !important;
   }
