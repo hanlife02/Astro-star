@@ -434,6 +434,13 @@ html[data-js="true"]
   text-overflow: ellipsis;
 }
 
+@media (max-width: 48rem) {
+  .friend-links-grid .friend-link-card-glass {
+    -webkit-backdrop-filter: blur(10px) saturate(1.15);
+    backdrop-filter: blur(10px) saturate(1.15);
+  }
+}
+
 @media (min-width: 48rem) {
   .app-panel-card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

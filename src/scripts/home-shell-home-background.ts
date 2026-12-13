@@ -1,3 +1,14 @@
+import {
+  ROOT_OBSERVER_ATTRIBUTE_FILTER,
+  computeCanvasScale,
+  createFramePacer,
+  createResizeScheduler,
+  createScrollActivityTracker,
+  isDocumentBackgroundSuspended,
+  isTouchPointerEvent,
+  resolveBackgroundPerfTier,
+} from "./home-shell-background-perf";
+
 type SnowLayer = 0 | 1 | 2;
 
 type SnowFlake = {
@@ -214,7 +225,7 @@ export function initHomeShellHomeBackground() {
   const animated = container?.dataset.animated !== "false";
   const reducedMedia = matchMedia(REDUCED_MOTION_MEDIA_QUERY);
   let prefersReduced = reducedMedia.matches || !animated;
-  const dpr = () => Math.min(2, window.devicePixelRatio || 1);
+  let perfTier = resolveBackgroundPerfTier();
   const controller = new AbortController();
 
   let palette = resolvePalette(canvas);
@@ -224,12 +235,12 @@ export function initHomeShellHomeBackground() {
   const state: {
     w: number;
     h: number;
+    scale: number;
     rectLeft: number;
     rectTop: number;
     flakes: SnowFlake[];
     raf: number;
     elapsed: number;
-    lastTimestamp: number;
     cursor: {
       x: number;
       y: number;
@@ -252,12 +263,12 @@ export function initHomeShellHomeBackground() {
   } = {
     w: 0,
     h: 0,
+    scale: 1,
     rectLeft: 0,
     rectTop: 0,
     flakes: [],
     raf: 0,
     elapsed: 0,
-    lastTimestamp: 0,
     cursor: {
       x: -999,
       y: -999,
@@ -272,6 +283,12 @@ export function initHomeShellHomeBackground() {
     cachedBounds: null,
     hoverFocus: { cx: 0, cy: 0, rx: 0, ry: 0, strength: 0 },
   };
+
+  const pacer = createFramePacer(() => perfTier, {
+    activeFps: 60,
+    idleFps: 30,
+    scrollFps: 20,
+  });
 
   const refreshHoveredBounds = () => {
     if (
@@ -301,19 +318,37 @@ export function initHomeShellHomeBackground() {
   };
 
   const resize = () => {
+    perfTier = resolveBackgroundPerfTier();
     const rect = canvas.getBoundingClientRect();
-    const scale = dpr();
     state.rectLeft = rect.left ?? 0;
     state.rectTop = rect.top ?? 0;
     const prevW = state.w || rect.width || 1;
     const prevH = state.h || rect.height || 1;
-    state.w = Math.max(1, Math.floor(rect.width));
-    state.h = Math.max(1, Math.floor(rect.height));
-    canvas.width = Math.floor(state.w * scale);
-    canvas.height = Math.floor(state.h * scale);
+    const nextW = Math.max(1, Math.floor(rect.width));
+    const nextH = Math.max(1, Math.floor(rect.height));
+    const scale = computeCanvasScale(nextW, nextH, perfTier);
+    const backingW = Math.floor(nextW * scale);
+    const backingH = Math.floor(nextH * scale);
+
+    state.w = nextW;
+    state.h = nextH;
+    state.scale = scale;
+
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+    }
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
-    const targetCount = clamp(Math.round((state.w * state.h) / 26000), 32, 58);
+    const compact = perfTier.mobile || perfTier.coarsePointer;
+    const areaDivisor = compact ? 30000 : perfTier.lowPower ? 32000 : 28000;
+    const minCount = compact ? 18 : 32;
+    const maxCount = compact ? 32 : perfTier.lowPower ? 42 : 52;
+    const targetCount = clamp(
+      Math.round((state.w * state.h) / areaDivisor),
+      minCount,
+      maxCount,
+    );
     if (state.flakes.length === 0) {
       state.flakes = Array.from({ length: targetCount }, (_, i) =>
         makeFlake(i, state.w, state.h),
@@ -339,9 +374,12 @@ export function initHomeShellHomeBackground() {
   };
 
   const draw = (dtScale = 1) => {
+    const scale = state.scale;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, state.w, state.h);
 
     const windRadius = clamp(Math.min(state.w, state.h) * 0.2, 128, 195);
+    const windRadiusSq = windRadius * windRadius;
 
     if (!prefersReduced) {
       state.elapsed += dtScale;
@@ -401,6 +439,8 @@ export function initHomeShellHomeBackground() {
     const drag = Math.pow(0.945, dtScale);
     const spinDrag = Math.pow(0.955, dtScale);
     const glowLerp = 1 - Math.pow(1 - 0.12, dtScale);
+    const spinBoostLerp = 1 - Math.pow(1 - 0.15, dtScale);
+    const canDrawSprite = typeof ctx.drawImage === "function";
 
     for (const f of state.flakes) {
       if (!prefersReduced) {
@@ -414,24 +454,25 @@ export function initHomeShellHomeBackground() {
         if (state.cursor.presence > 0.02) {
           const dx = f.x - state.cursor.x;
           const dy = f.y - state.cursor.y;
-          const d = Math.hypot(dx, dy);
-          if (d < windRadius) {
+          const dSq = dx * dx + dy * dy;
+          if (dSq < windRadiusSq) {
+            const d = Math.sqrt(dSq);
             const influence =
               Math.pow(1 - d / windRadius, 1.35) * state.cursor.presence;
             const depthWeight =
               f.layer === 2 ? 1.18 : f.layer === 1 ? 0.74 : 0.34;
             const radial = d > 1 ? influence * 0.38 * depthWeight : 0;
+            const invD = 1 / Math.max(1, d);
             f.vx +=
               (state.cursor.vx * 0.1 * influence * depthWeight +
-                (dx / Math.max(1, d)) * radial) *
+                dx * invD * radial) *
               dtScale;
             f.vy +=
               (state.cursor.vy * 0.075 * influence * depthWeight +
-                (dy / Math.max(1, d)) * radial * 0.5) *
+                dy * invD * radial * 0.5) *
               dtScale;
             f.spinBoost +=
-              (0.045 * influence * depthWeight - f.spinBoost) *
-              (1 - Math.pow(1 - 0.15, dtScale));
+              (0.045 * influence * depthWeight - f.spinBoost) * spinBoostLerp;
             targetGlow = influence;
           }
         }
@@ -441,8 +482,9 @@ export function initHomeShellHomeBackground() {
             (f.x - state.hoverFocus.cx) / Math.max(1, state.hoverFocus.rx);
           const ndy =
             (f.y - state.hoverFocus.cy) / Math.max(1, state.hoverFocus.ry);
-          const nd = Math.hypot(ndx, ndy);
-          if (nd < 1.22 && nd > 0.12) {
+          const ndSq = ndx * ndx + ndy * ndy;
+          if (ndSq < 1.4884 && ndSq > 0.0144) {
+            const nd = Math.sqrt(ndSq);
             const push = (1 - nd / 1.22) * 0.22 * state.hoverFocus.strength;
             f.vx += (ndx / nd) * push * dtScale;
             f.vy += (ndy / nd) * push * 0.4 * dtScale;
@@ -476,63 +518,102 @@ export function initHomeShellHomeBackground() {
       const drawSize = f.size * (1 + f.glow * 0.16);
       const sprite = f.rounded ? roundedSprite : crystalSprite;
 
-      if (sprite && typeof ctx.drawImage === "function") {
-        ctx.save();
-        ctx.translate(f.x, f.y);
-        ctx.rotate(f.rot);
+      if (sprite && canDrawSprite) {
+        const cos = Math.cos(f.rot) * scale;
+        const sin = Math.sin(f.rot) * scale;
+        ctx.setTransform(cos, sin, -sin, cos, f.x * scale, f.y * scale);
         ctx.globalAlpha = drawAlpha;
-        ctx.drawImage(
-          sprite,
-          -drawSize * 0.5,
-          -drawSize * 0.5,
-          drawSize,
-          drawSize,
-        );
-        ctx.restore();
+        const half = drawSize * 0.5;
+        ctx.drawImage(sprite, -half, -half, drawSize, drawSize);
       } else {
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
         ctx.save();
         ctx.globalAlpha = drawAlpha;
         drawSnowflakeVector(ctx, f.x, f.y, drawSize, f.rounded, palette.ink);
         ctx.restore();
       }
     }
+
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.globalAlpha = 1;
   };
 
-  const tick = (timestamp: number) => {
-    const dt =
-      state.lastTimestamp > 0 ? timestamp - state.lastTimestamp : 16.667;
-    state.lastTimestamp = timestamp;
-    const dtScale = clamp(dt / 16.667, 0.4, 2.4);
-    draw(dtScale);
-    state.raf = requestAnimationFrame(tick);
-  };
+  const scrollTracker = createScrollActivityTracker(controller.signal, {
+    shouldTick: () => state.hoveredEl !== null,
+    onScrollTick: () => {
+      if (state.hoveredEl) refreshHoveredBounds();
+    },
+  });
 
   const stop = () => {
     cancelAnimationFrame(state.raf);
     state.raf = 0;
-    state.lastTimestamp = 0;
+    pacer.reset();
+  };
+
+  const tick = (timestamp: number) => {
+    if (isDocumentBackgroundSuspended()) {
+      stop();
+      return;
+    }
+
+    const isInteractive =
+      state.cursor.active ||
+      state.cursor.presence > 0.02 ||
+      state.hoverFocus.strength > 0.02;
+    const pacing = pacer.shouldDraw(
+      timestamp,
+      isInteractive,
+      scrollTracker.isScrolling(),
+    );
+
+    if (pacing.draw) {
+      const startMs =
+        typeof performance !== "undefined" &&
+        typeof performance.now === "function"
+          ? performance.now()
+          : 0;
+      draw(pacing.dtScale);
+      if (startMs > 0) {
+        pacer.recordDrawDuration(performance.now() - startMs);
+      }
+    }
+
+    state.raf = requestAnimationFrame(tick);
   };
 
   const start = () => {
-    if (!state.raf) {
-      state.lastTimestamp = 0;
+    if (!state.raf && !prefersReduced && !isDocumentBackgroundSuspended()) {
+      pacer.reset();
       state.raf = requestAnimationFrame(tick);
     }
   };
 
+  let lastTheme = document.documentElement.dataset.theme;
   const themeObserver = new MutationObserver(() => {
-    refreshSprites();
-    if (prefersReduced && document.visibilityState !== "hidden") {
-      draw(1);
+    const nextTheme = document.documentElement.dataset.theme;
+    const themeChanged = nextTheme !== lastTheme;
+    lastTheme = nextTheme;
+    if (themeChanged) {
+      refreshSprites();
+    }
+    if (isDocumentBackgroundSuspended()) {
+      stop();
+      return;
+    }
+    if (prefersReduced) {
+      if (themeChanged) draw(1);
+    } else {
+      start();
     }
   });
   themeObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["data-theme"],
+    attributeFilter: [...ROOT_OBSERVER_ATTRIBUTE_FILTER],
   });
 
   const onPointerMove = (event: PointerEvent) => {
+    if (isTouchPointerEvent(event)) return;
     state.cursor.tx = event.clientX - state.rectLeft;
     state.cursor.ty = event.clientY - state.rectTop;
     state.cursor.active = true;
@@ -553,12 +634,6 @@ export function initHomeShellHomeBackground() {
     state.cachedBounds = null;
   };
 
-  const onScroll = () => {
-    if (state.hoveredEl) {
-      refreshHoveredBounds();
-    }
-  };
-
   const onReducedMotionChange = () => {
     prefersReduced = reducedMedia.matches || !animated;
     if (prefersReduced) {
@@ -566,24 +641,24 @@ export function initHomeShellHomeBackground() {
       state.cursor.active = false;
       state.hoveredEl = null;
       state.cachedBounds = null;
-      if (document.visibilityState !== "hidden") {
+      if (!isDocumentBackgroundSuspended()) {
         draw(1);
       }
-    } else if (document.visibilityState !== "hidden") {
+    } else if (!isDocumentBackgroundSuspended()) {
       start();
     }
   };
 
   const onVisibility = () => {
-    if (document.visibilityState === "hidden") stop();
+    if (isDocumentBackgroundSuspended()) stop();
     else if (prefersReduced) draw(1);
     else start();
   };
 
-  const onResize = () => {
+  const onResize = createResizeScheduler(() => {
     resize();
     if (prefersReduced) draw(1);
-  };
+  }, controller.signal);
 
   const cleanup = () => {
     stop();
@@ -597,7 +672,7 @@ export function initHomeShellHomeBackground() {
     passive: true,
     signal: controller.signal,
   });
-  window.addEventListener("scroll", onScroll, {
+  window.addEventListener("scroll", scrollTracker.onScroll, {
     passive: true,
     signal: controller.signal,
   });
