@@ -17,6 +17,12 @@ import {
   GET as getFavicon,
   resolveFaviconHref,
 } from "../src/pages/favicon.ico.ts";
+import { syncArticleOutdatedNotices } from "../src/scripts/home-shell-article-outdated.ts";
+import {
+  ARTICLE_OUTDATED_NOTICE_TEXT,
+  getArticleOutdatedThreshold,
+  isArticleOutdated,
+} from "../src/utils/article-outdated.ts";
 import { resolveContentDates } from "../src/utils/content-dates.ts";
 import { resolveContentDescription } from "../src/utils/content-description.ts";
 import { hasMathSyntax } from "../src/utils/content-math.ts";
@@ -377,5 +383,140 @@ test("hasMathSyntax ignores inline code and fenced blocks while detecting inline
   for (const pageFile of ["src/pages/about.astro", "src/pages/links.astro"]) {
     const pageSource = readFileSync(join(PROJECT_ROOT, pageFile), "utf8");
     assert.match(pageSource, /<FixedCollectionPage\b/);
+  }
+});
+
+test("article outdated notice triggers strictly after 3 calendar months and renders directly below the article title across blog, note, and project", () => {
+  assert.equal(
+    ARTICLE_OUTDATED_NOTICE_TEXT,
+    "本文距上次更新已超过3个月，部分内容可能已过时。",
+  );
+
+  // Exact 3-month boundary in Asia/Shanghai (+08:00)
+  assert.equal(
+    isArticleOutdated("2026-09-13T14:00:00+08:00", "2026-12-13T14:00:00+08:00"),
+    false,
+  );
+  assert.equal(
+    isArticleOutdated("2026-09-13T14:00:00+08:00", "2026-12-13T14:00:01+08:00"),
+    true,
+  );
+
+  // Month-end clamping in non-leap and leap years
+  assert.equal(
+    getArticleOutdatedThreshold("2025-11-30")?.toISOString(),
+    new Date("2026-02-28T00:00:00+08:00").toISOString(),
+  );
+  assert.equal(
+    isArticleOutdated("2025-11-30", "2026-02-28T00:00:00+08:00"),
+    false,
+  );
+  assert.equal(
+    isArticleOutdated("2025-11-30", "2026-02-28T00:00:01+08:00"),
+    true,
+  );
+  assert.equal(
+    getArticleOutdatedThreshold("2023-11-30")?.toISOString(),
+    new Date("2024-02-29T00:00:00+08:00").toISOString(),
+  );
+
+  // Invalid, empty, or future dates never trigger a false warning
+  assert.equal(isArticleOutdated(null, "2026-12-13T14:00:00+08:00"), false);
+  assert.equal(isArticleOutdated("", "2026-12-13T14:00:00+08:00"), false);
+  assert.equal(
+    isArticleOutdated("2026-02-31", "2026-12-13T14:00:00+08:00"),
+    false,
+  );
+  assert.equal(
+    isArticleOutdated("2027-01-15T00:00:00+08:00", "2026-12-13T14:00:00+08:00"),
+    false,
+  );
+
+  // Client runtime calibration toggles hidden when 3 months pass after static build
+  const staleNotice = {
+    hidden: true,
+    getAttribute(name: string) {
+      return name === "data-last-updated" ? "2026-08-01T09:00:00+08:00" : null;
+    },
+  };
+  const freshNotice = {
+    hidden: false,
+    getAttribute(name: string) {
+      return name === "data-last-updated" ? "2026-11-20T09:00:00+08:00" : null;
+    },
+  };
+  const mockRoot = {
+    querySelectorAll() {
+      return [staleNotice, freshNotice];
+    },
+  } as unknown as ParentNode;
+
+  syncArticleOutdatedNotices(mockRoot, new Date("2026-12-13T14:00:00+08:00"));
+  assert.equal(staleNotice.hidden, false);
+  assert.equal(freshNotice.hidden, true);
+
+  const articleDetailCss = readFileSync(
+    join(PROJECT_ROOT, "src/style/components/content/article-detail-page.css"),
+    "utf8",
+  );
+  assert.match(
+    articleDetailCss,
+    /\.content-page-body\s+\.article-content-outdated-notice\[hidden\]\s*\{\s*display:\s*none;\s*\}/,
+  );
+
+  for (const routePath of [
+    "blog/welcome-to-astro-star",
+    "blog/mdx-rendering-formats",
+    "note/first-note",
+    "project/astro-star-template",
+  ]) {
+    const document = readBuiltPage(routePath);
+    const header = findOne(document, (node) =>
+      hasClass(node, "article-content-header"),
+    );
+    assert.ok(header, `missing .article-content-header on ${routePath}`);
+
+    const elementChildren = (header.childNodes ?? []).filter((child) =>
+      Boolean(child.tagName),
+    );
+    assert.equal(
+      hasClass(elementChildren[0], "article-content-title"),
+      true,
+      `expected title first in header on ${routePath}`,
+    );
+    const notice = elementChildren[1];
+    assert.ok(
+      notice && hasClass(notice, "article-content-outdated-notice"),
+      `expected outdated notice immediately below title on ${routePath}`,
+    );
+    assert.equal(getText(notice).trim(), ARTICLE_OUTDATED_NOTICE_TEXT);
+
+    const modifiedMeta = findOne(
+      document,
+      (node) =>
+        node.tagName === "meta" &&
+        getAttribute(node, "property") === "article:modified_time",
+    );
+    const publishedMeta = findOne(
+      document,
+      (node) =>
+        node.tagName === "meta" &&
+        getAttribute(node, "property") === "article:published_time",
+    );
+    const expectedLastUpdated =
+      getAttribute(modifiedMeta, "content") ??
+      getAttribute(publishedMeta, "content");
+    assert.equal(
+      getAttribute(notice, "data-last-updated"),
+      expectedLastUpdated,
+    );
+  }
+
+  for (const fixedRoute of ["about", "links"]) {
+    const document = readBuiltPage(fixedRoute);
+    const fixedNotice = findOne(document, (node) =>
+      hasClass(node, "article-content-outdated-notice"),
+    );
+    assert.equal(fixedNotice, undefined);
   }
 });
