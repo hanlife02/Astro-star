@@ -58,7 +58,7 @@ const pageSchema = z.object({
   createdAt: z.union([z.string(), z.date()]).optional(),
   updatedAt: z.union([z.string(), z.date()]).optional(),
   background: z
-    .enum(["home", "code-rain", "constellation", "content"])
+    .enum(["home", "code-rain", "constellation", "content", "moment"])
     .optional(),
   tocTitle: z.string().optional(),
 });
@@ -78,6 +78,60 @@ const project = defineCollection({
   schema: projectSchema,
 });
 
+export function isAllowedMomentImageUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return isAllowedProjectLink(trimmed);
+}
+
+export const momentImageUrlSchema = z.string().refine(isAllowedMomentImageUrl, {
+  message:
+    "Moment external image URLs must use http://, https://, or a root-relative / path.",
+});
+
+const moment = defineCollection({
+  loader: glob({ pattern: "**/*.{md,mdx}", base: "./src/content/moment" }),
+  schema: ({ image }) =>
+    z.object({
+      title: z.string().min(1),
+      // Keep URL/public-path string branch FIRST: Astro's content-layer
+      // image() transforms any string into an __ASTRO_IMAGE_ import.
+      image: z.union([momentImageUrlSchema, image()]),
+      alt: z.string().optional(),
+      caption: z.string().optional(),
+      takenAt: z.union([z.string(), z.date()]).optional(),
+      createdAt: z.union([z.string(), z.date()]).optional(),
+      location: z.string().optional(),
+      coordinates: z.string().optional(),
+      latitude: z.number().min(-90).max(90).optional(),
+      longitude: z.number().min(-180).max(180).optional(),
+      altitude: z.union([z.number(), z.string()]).optional(),
+      device: z.string().optional(),
+      camera: z.string().optional(),
+      lens: z.string().optional(),
+      focalLength: z.union([z.number(), z.string()]).optional(),
+      aperture: z.union([z.number(), z.string()]).optional(),
+      shutter: z.union([z.number(), z.string()]).optional(),
+      iso: z.union([z.number(), z.string()]).optional(),
+      ev: z.union([z.number(), z.string()]).optional(),
+      dimensions: z.string().optional(),
+      megapixels: z.union([z.number(), z.string()]).optional(),
+      format: z.string().optional(),
+      fileSize: z.string().optional(),
+      colorSpace: z.string().optional(),
+      hdr: z.boolean().optional(),
+      livePhoto: z.boolean().optional(),
+      raw: z.boolean().optional(),
+      mode: z.string().optional(),
+      album: z.string().optional(),
+      featured: z.boolean().optional(),
+      aspect: z
+        .enum(["auto", "landscape", "portrait", "square", "wide"])
+        .optional(),
+      published: z.boolean().optional(),
+    }),
+});
+
 const page = defineCollection({
   loader: glob({ pattern: "**/*.{md,mdx}", base: "./src/content/page" }),
   schema: pageSchema,
@@ -87,5 +141,6 @@ export const collections = {
   blog,
   note,
   project,
+  moment,
   page,
 };

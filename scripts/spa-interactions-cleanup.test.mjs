@@ -21,6 +21,10 @@ import {
   initHomeShellHomeBackground,
 } from "../src/scripts/home-shell-home-background.ts";
 import {
+  cleanupHomeShellMomentBackground,
+  initHomeShellMomentBackground,
+} from "../src/scripts/home-shell-moment-background.ts";
+import {
   cleanupHomeShellContentVideo,
   initHomeShellContentVideo,
 } from "../src/scripts/home-shell-content-video.ts";
@@ -733,6 +737,215 @@ test("constellation background bounds particle velocity under sustained pointer 
   assert.equal(env.frames.size, 1);
 });
 
+function setupMomentBackgroundTest(
+  t,
+  { reduced = false, width = 480, height = 320 } = {},
+) {
+  let clearCount = 0;
+  let rectReads = 0;
+  let cardRectReads = 0;
+  const fillStyles = [];
+
+  const makeGradient = () => ({
+    addColorStop() {},
+  });
+
+  const ctx = {
+    set fillStyle(value) {
+      if (typeof value === "string") fillStyles.push(value);
+    },
+    set strokeStyle(_value) {},
+    set lineWidth(_value) {},
+    setTransform() {},
+    clearRect() {
+      clearCount += 1;
+    },
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    arc() {},
+    closePath() {},
+    fillRect() {},
+    fill() {},
+    stroke() {},
+    createRadialGradient: makeGradient,
+    createLinearGradient: makeGradient,
+  };
+
+  class FakeCanvasElement extends EventTarget {
+    width = 0;
+    height = 0;
+    parentElement = null;
+    dataset = {
+      density: "0.8",
+      speed: "1",
+    };
+    getContext(type) {
+      return type === "2d" ? ctx : null;
+    }
+    getBoundingClientRect() {
+      rectReads += 1;
+      return { left: 12, top: 16, width, height };
+    }
+  }
+
+  const cardTarget = {
+    closest(selector) {
+      return selector === "[data-moment-card]" ? cardTarget : null;
+    },
+    getBoundingClientRect() {
+      cardRectReads += 1;
+      return { left: 80, top: 70, width: 160, height: 110 };
+    },
+  };
+
+  const canvas = new FakeCanvasElement();
+  const root = { dataset: { theme: "light" } };
+  const reducedMedia = Object.assign(new EventTarget(), { matches: reduced });
+  const observers = [];
+
+  class FakeMutationObserver {
+    constructor(callback) {
+      this.callback = callback;
+      observers.push(this);
+    }
+    observe() {}
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+
+  const frames = new Map();
+  let nextRaf = 0;
+  const requestFrame = (cb) => {
+    const id = ++nextRaf;
+    frames.set(id, cb);
+    return id;
+  };
+  const cancelFrame = (id) => {
+    frames.delete(id);
+  };
+
+  const browser = Object.assign(new EventTarget(), {
+    devicePixelRatio: 1,
+  });
+  const doc = Object.assign(new EventTarget(), {
+    visibilityState: "visible",
+    documentElement: root,
+    querySelector: (selector) =>
+      selector === ".moment-bg__canvas" ? canvas : null,
+  });
+
+  installGlobals(
+    t,
+    {
+      window: browser,
+      document: doc,
+      HTMLCanvasElement: FakeCanvasElement,
+      MutationObserver: FakeMutationObserver,
+      matchMedia: () => reducedMedia,
+      getComputedStyle: () => ({
+        getPropertyValue(prop) {
+          if (prop === "--moment-bg-ink") {
+            return root.dataset.theme === "dark" ? "#f0f5ff" : "#12161f";
+          }
+          return "";
+        },
+      }),
+      requestAnimationFrame: requestFrame,
+      cancelAnimationFrame: cancelFrame,
+    },
+    () => {
+      cleanupHomeShellMomentBackground();
+    },
+  );
+
+  initHomeShellMomentBackground();
+
+  let now = 16.667;
+  const stepFrame = () => {
+    now += 16.667;
+    const callbacks = [...frames.values()];
+    frames.clear();
+    callbacks.forEach((cb) => cb(now));
+  };
+
+  return {
+    browser,
+    root,
+    reducedMedia,
+    observers,
+    frames,
+    fillStyles,
+    cardTarget,
+    stepFrame,
+    getClearCount: () => clearCount,
+    getRectReads: () => rectReads,
+    getCardRectReads: () => cardRectReads,
+  };
+}
+
+test("moment background repaints on theme toggle under reduced motion and caches canvas & card rects on pointermove", (t) => {
+  const env = setupMomentBackgroundTest(t, { reduced: true });
+
+  assert.equal(env.frames.size, 0);
+  assert.equal(env.getClearCount(), 1);
+  assert.equal(env.getRectReads(), 1);
+  assert.ok(env.fillStyles.at(-1)?.startsWith("rgba(18, 22, 31,"));
+
+  env.root.dataset.theme = "dark";
+  env.observers[0].callback([]);
+  assert.equal(env.getClearCount(), 2);
+  assert.ok(env.fillStyles.at(-1)?.startsWith("rgba(240, 245, 255,"));
+
+  for (let i = 0; i < 20; i++) {
+    const moveEvent = new Event("pointermove");
+    Object.defineProperties(moveEvent, {
+      clientX: { value: 110 + i },
+      clientY: { value: 95 + i },
+      target: { value: env.cardTarget },
+    });
+    env.browser.dispatchEvent(moveEvent);
+  }
+  assert.equal(env.getRectReads(), 1);
+  assert.equal(env.getCardRectReads(), 1);
+
+  env.browser.dispatchEvent(new Event("resize"));
+  assert.equal(env.getRectReads(), 2);
+  assert.equal(env.getClearCount(), 3);
+});
+
+test("moment background animates hover and card bloom smoothly and respects live reduced-motion toggles", (t) => {
+  const env = setupMomentBackgroundTest(t, { reduced: false });
+
+  assert.equal(env.frames.size, 1);
+  const moveEvent = new Event("pointermove");
+  Object.defineProperties(moveEvent, {
+    clientX: { value: 140 },
+    clientY: { value: 120 },
+    target: { value: env.cardTarget },
+  });
+  env.browser.dispatchEvent(moveEvent);
+
+  for (let i = 0; i < 30; i++) {
+    env.stepFrame();
+  }
+  assert.equal(env.getRectReads(), 1);
+  assert.equal(env.getCardRectReads(), 1);
+
+  env.reducedMedia.matches = true;
+  env.reducedMedia.dispatchEvent(new Event("change"));
+  assert.equal(env.frames.size, 0);
+
+  env.reducedMedia.matches = false;
+  env.reducedMedia.dispatchEvent(new Event("change"));
+  assert.equal(env.frames.size, 1);
+
+  cleanupHomeShellMomentBackground();
+  assert.equal(env.frames.size, 0);
+  assert.equal(env.observers[0].disconnected, true);
+});
+
 function createSimpleCanvasEnv(
   t,
   { selector, dataset = {}, reduced = false, cssProps = {}, onCleanup },
@@ -1119,11 +1332,11 @@ test("code-rain animated mode caches keyword sprites and suspends during route t
   assert.equal(rainEnv.frames.size, 1);
 
   // Fullscreen lightbox class also suspends rAF loop and resumes on close
-  rainEnv.root.classList.add("content-image-lightbox-open");
+  rainEnv.root.classList.add("moment-lightbox-open");
   rainEnv.observers[0].callback([]);
   assert.equal(rainEnv.frames.size, 0);
 
-  rainEnv.root.classList.remove("content-image-lightbox-open");
+  rainEnv.root.classList.remove("moment-lightbox-open");
   rainEnv.observers[0].callback([]);
   assert.equal(rainEnv.frames.size, 1);
 

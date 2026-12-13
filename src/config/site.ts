@@ -106,6 +106,10 @@ export const site: SiteConfig = {
         href: "/project/",
       },
       {
+        label: "Moment",
+        href: "/moment/",
+      },
+      {
         label: "Links",
         href: "/links/",
       },

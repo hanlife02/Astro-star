@@ -3,11 +3,12 @@ import HomeBackground from "../background/HomeBackground.astro";
 import ConstellationBackground from "../background/ConstellationBackground.astro";
 import CodeRainBackground from "../background/CodeRainBackground.astro";
 import ContentBackground from "../background/ContentBackground.astro";
+import MomentBackground from "../background/MomentBackground.astro";
 import { site } from "../../config/site";
 
 interface Props {
   pathname: string;
-  background?: "home" | "code-rain" | "constellation" | "content";
+  background?: "home" | "code-rain" | "constellation" | "content" | "moment";
 }
 
 const { pathname, background } = Astro.props as Props;
@@ -25,9 +26,11 @@ const resolvedBackground =
     ? "code-rain"
     : pathname === "/links"
       ? "constellation"
-      : contentBackgroundSection
-        ? "content"
-        : "home");
+      : routeRoot === "moment"
+        ? "moment"
+        : contentBackgroundSection
+          ? "content"
+          : "home");
 ---
 
 {
@@ -38,6 +41,8 @@ const resolvedBackground =
     />
   ) : resolvedBackground === "constellation" ? (
     <ConstellationBackground slot="background" />
+  ) : resolvedBackground === "moment" ? (
+    <MomentBackground slot="background" />
   ) : resolvedBackground === "content" ? (
     <ContentBackground slot="background" section={contentBackgroundSection} />
   ) : (

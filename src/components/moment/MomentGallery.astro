@@ -1,0 +1,98 @@
+---
+import MomentCard from "./MomentCard.astro";
+import type { MomentItem } from "../../utils/moment";
+
+interface Props {
+  title: string;
+  items: MomentItem[];
+  columns?: MomentItem[][];
+  totalCount: number;
+  emptyText?: string;
+  isAuthenticated?: boolean;
+  csrfToken?: string | null;
+}
+
+const {
+  title,
+  items,
+  columns,
+  totalCount,
+  emptyText = "No moments yet.",
+  isAuthenticated = false,
+  csrfToken = null,
+} = Astro.props as Props;
+
+const masonryColumns =
+  columns && columns.length > 0 ? columns : items.length > 0 ? [items] : [];
+const isSingleItem = totalCount === 1;
+const isPairItems = masonryColumns.length === 2;
+const singleRatio = isSingleItem
+  ? (items[0]?.displayRatio ?? 1.3333)
+  : undefined;
+const gridStyle = [
+  `--moment-cols: ${Math.max(1, masonryColumns.length)}`,
+  singleRatio ? `--moment-single-ratio: ${singleRatio}` : "",
+]
+  .filter(Boolean)
+  .join("; ");
+---
+
+<div
+  class="moment-gallery"
+  data-moment-gallery
+  data-moment-authenticated={isAuthenticated ? "true" : undefined}
+  data-moment-csrf={isAuthenticated && csrfToken ? csrfToken : undefined}
+>
+  <h1 class="moment-sr-only">{title}</h1>
+
+  {
+    totalCount > 0 ? (
+      <div
+        class:list={[
+          "moment-grid",
+          isSingleItem && "moment-grid--single",
+          isPairItems && "moment-grid--pair",
+        ]}
+        style={gridStyle}
+      >
+        {masonryColumns.map((column, colIndex) => (
+          <div class="moment-masonry-col" data-moment-col={String(colIndex)}>
+            {column.map((item) => (
+              <MomentCard
+                item={item}
+                eager={item.orderIndex < 3}
+                single={isSingleItem}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    ) : (
+      <div class="moment-empty-state">
+        <span
+          class="moment-card-corner moment-card-corner--tl"
+          aria-hidden="true"
+        />
+        <span
+          class="moment-card-corner moment-card-corner--br"
+          aria-hidden="true"
+        />
+        <p class="moment-empty-text">{emptyText}</p>
+      </div>
+    )
+  }
+
+  {
+    isAuthenticated && (
+      <button
+        type="button"
+        class="moment-studio-fab"
+        data-moment-studio-open
+        aria-label="Add photo to Moment"
+        title="Add photo"
+      >
+        <span class="moment-studio-fab-plus" aria-hidden="true" />
+      </button>
+    )
+  }
+</div>

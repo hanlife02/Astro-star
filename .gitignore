@@ -20,6 +20,7 @@ pnpm-debug.log*
 .env.subscriptions
 .env.subscriptions.json
 .subscriptions/
+.moments/
 
 # macOS-specific files
 .DS_Store

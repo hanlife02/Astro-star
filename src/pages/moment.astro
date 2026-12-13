@@ -1,0 +1,238 @@
+---
+import { existsSync } from "node:fs";
+import { getImage } from "astro:assets";
+import { getCollection } from "astro:content";
+import FooterMeta from "../components/common/FooterMeta.astro";
+import Signature from "../components/home/signature.astro";
+import MomentGallery from "../components/moment/MomentGallery.astro";
+import { site } from "../config/site";
+import HomeLayout from "../layouts/HomeLayout.astro";
+import {
+  getMomentSettings,
+  readMomentSessionToken,
+} from "../server/moment/settings";
+import {
+  getMomentStore,
+  type StoredUploadedMomentEntry,
+} from "../server/moment/store";
+import "../style/components/moment/moment-gallery.css";
+import { isPublishedContentEntry } from "../utils/content-visibility";
+import { getGitTimestamps } from "../utils/git-timestamps";
+import {
+  buildMomentArchive,
+  resolveMomentDateInfo,
+  type MomentItemInput,
+} from "../utils/moment";
+import {
+  inspectLocalMomentImage,
+  type LocalMomentImageMetadata,
+} from "../utils/moment-exif";
+
+export const prerender = false;
+
+const exifManifestModules = import.meta.glob<
+  Record<string, LocalMomentImageMetadata>
+>("../gitlog/moment-exif.json", { eager: true, import: "default" });
+const prebuiltExifManifest = Object.values(exifManifestModules)[0];
+
+let cachedGitMomentInputsPromise: Promise<MomentItemInput[]> | null = null;
+
+async function loadGitMomentInputs(): Promise<MomentItemInput[]> {
+  const momentEntries = (await getCollection("moment")).filter(
+    isPublishedContentEntry,
+  );
+
+  return Promise.all(
+    momentEntries.map(async (entry) => {
+      const contentPath = entry.filePath ?? `src/content/moment/${entry.id}.md`;
+      const { createdAt: gitCreatedAt, updatedAt: gitUpdatedAt } =
+        getGitTimestamps(contentPath);
+
+      const imageValue = entry.data.image;
+      const normalizedPath = contentPath.replace(/\\/g, "/");
+      const localMeta = existsSync(contentPath)
+        ? await inspectLocalMomentImage(
+            contentPath,
+            typeof imageValue === "string" ? imageValue : undefined,
+          )
+        : (prebuiltExifManifest?.[normalizedPath] ?? { exif: {} });
+
+      const { date, hasTime } = resolveMomentDateInfo(
+        entry.data,
+        {
+          createdAt: gitCreatedAt,
+          updatedAt: gitUpdatedAt,
+        },
+        localMeta.exif,
+      );
+
+      let fullSrc: string;
+      if (typeof imageValue === "string") {
+        fullSrc = imageValue;
+      } else {
+        const optimizedFull = await getImage({
+          src: imageValue,
+          format: "webp",
+          width: Math.min(2048, imageValue.width),
+        });
+        fullSrc = optimizedFull.src;
+      }
+
+      return {
+        ...entry.data,
+        id: entry.id,
+        body: entry.body,
+        date,
+        hasTime,
+        image: imageValue,
+        fullSrc,
+        localMeta,
+      };
+    }),
+  );
+}
+
+function getGitMomentInputs(): Promise<MomentItemInput[]> {
+  if (!import.meta.env.PROD) {
+    return loadGitMomentInputs();
+  }
+  cachedGitMomentInputsPromise ??= loadGitMomentInputs();
+  return cachedGitMomentInputsPromise;
+}
+
+function mapUploadedEntryToInput(
+  entry: StoredUploadedMomentEntry,
+): MomentItemInput {
+  const sortedVariants = [...entry.variants].sort((a, b) => a.width - b.width);
+  const fullVariant =
+    sortedVariants[sortedVariants.length - 1] ?? sortedVariants[0];
+  const cardVariant =
+    sortedVariants.find((item) => item.width >= 1200) ?? fullVariant;
+
+  const fullSrc = fullVariant
+    ? `/api/moment/media/${fullVariant.filename}`
+    : "";
+  const cardSrc = cardVariant
+    ? `/api/moment/media/${cardVariant.filename}`
+    : fullSrc;
+  const srcSet = sortedVariants
+    .map((item) => `/api/moment/media/${item.filename} ${item.width}w`)
+    .join(", ");
+
+  return {
+    id: entry.id,
+    title: entry.title,
+    alt: entry.alt,
+    caption: entry.caption,
+    date: new Date(entry.takenAtMs),
+    hasTime: entry.hasTime,
+    location: entry.location,
+    coordinates: entry.coordinates || undefined,
+    latitude: entry.latitude ?? undefined,
+    longitude: entry.longitude ?? undefined,
+    altitude: entry.altitude || undefined,
+    device: entry.device,
+    lens: entry.lens,
+    iso: entry.iso || undefined,
+    focalLength: entry.focalLength || undefined,
+    ev: entry.ev || undefined,
+    aperture: entry.aperture || undefined,
+    shutter: entry.shutter || undefined,
+    dimensions: entry.dimensions || undefined,
+    megapixels: entry.megapixels || undefined,
+    format: entry.format || undefined,
+    fileSize: entry.fileSize || undefined,
+    colorSpace: entry.colorSpace || undefined,
+    hdr: entry.hdr,
+    livePhoto: entry.livePhoto,
+    raw: entry.raw,
+    mode: entry.mode || undefined,
+    album: entry.album || undefined,
+    featured: entry.featured,
+    aspect: entry.aspect,
+    image: cardSrc,
+    srcSet: srcSet || undefined,
+    fullSrc,
+    removable: true,
+    width: entry.displayWidth,
+    height: entry.displayHeight,
+  };
+}
+
+const settings = getMomentSettings();
+const hasRuntimeDb = existsSync(settings.dbPath);
+
+let uploadedInputs: MomentItemInput[] = [];
+let isAuthenticated = false;
+let csrfToken: string | null = null;
+
+if (hasRuntimeDb) {
+  const store = getMomentStore();
+  uploadedInputs = store.listEntries().map(mapUploadedEntryToInput);
+  const sessionToken = readMomentSessionToken(Astro.request);
+  const session = store.getSession(sessionToken);
+  if (session) {
+    isAuthenticated = true;
+    csrfToken = session.csrfToken;
+  }
+}
+
+Astro.response.headers.set(
+  "Cache-Control",
+  isAuthenticated ? "private, no-store" : "private, no-cache",
+);
+
+const gitInputs = await getGitMomentInputs();
+const archive = buildMomentArchive([...uploadedInputs, ...gitInputs]);
+
+const leadMoment =
+  archive.items.find((item) => item.featured) ?? archive.items[0];
+const socialImageUrl = leadMoment
+  ? typeof leadMoment.image === "string"
+    ? leadMoment.fullSrc || leadMoment.image
+    : (
+        await getImage({
+          src: leadMoment.image,
+          format: "jpeg",
+          width: Math.min(1200, leadMoment.image.width),
+        })
+      ).src
+  : undefined;
+
+const pageRoutePath = "/moment/";
+const pageTitle = "Moment";
+const pageDescription = "A visual gallery of captured moments.";
+const canonicalUrl = new URL(pageRoutePath, site.site.url).toString();
+---
+
+<HomeLayout
+  background="moment"
+  title={`${pageTitle} - ${site.site.name}`}
+  description={pageDescription}
+  canonicalUrl={canonicalUrl}
+  imageUrl={socialImageUrl}
+  ogTitle={pageTitle}
+  ogType="website"
+  twitterCard={socialImageUrl ? "summary_large_image" : "summary"}
+>
+  <Signature slot="signature" />
+
+  <section
+    slot="profile"
+    class="moment-page"
+    aria-label="Moment photo gallery"
+    data-moment-page
+  >
+    <MomentGallery
+      title={pageTitle}
+      items={archive.items}
+      columns={archive.columns}
+      totalCount={archive.totalCount}
+      emptyText="No moments yet."
+      isAuthenticated={isAuthenticated}
+      csrfToken={csrfToken}
+    />
+  </section>
+
+  <FooterMeta slot="footer-info" />
+</HomeLayout>

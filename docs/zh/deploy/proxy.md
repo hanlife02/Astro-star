@@ -107,6 +107,7 @@ sudo vim /etc/nginx/sites-available/astro-star
 server {
     listen 80;
     server_name example.com;
+    client_max_body_size 30m;
 
     location / {
         proxy_pass http://127.0.0.1:4321;

@@ -263,7 +263,9 @@ body {
     .content-bg,
     .coderain,
     .constellation-bg,
+    .moment-bg,
     .article-reading-paper,
+    .moment-card,
     .nav-panel,
     .content-toc,
     .mobile-nav-drawer .nav-panel
@@ -281,7 +283,8 @@ body {
   .snow-bg__canvas,
   .coderain__drop,
   .coderain__canvas,
-  .constellation-bg__canvas {
+  .constellation-bg__canvas,
+  .moment-bg__canvas {
     display: none !important;
   }
 

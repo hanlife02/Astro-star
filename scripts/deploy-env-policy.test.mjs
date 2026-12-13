@@ -93,6 +93,8 @@ test("Deploy runtime env vars passes secrets via step env and writes .env atomic
     "PUBLIC_WALINE_SERVER_URL",
     "GH_TOKEN",
     "CODETIME_TOKEN",
+    "MOMENT_ADMIN_SECRET",
+    "MOMENT_DATA_DIR",
   ]) {
     assert.equal(typeof step.env[key], "string", `expected ${key} in step.env`);
   }
