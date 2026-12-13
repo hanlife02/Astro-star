@@ -1,3 +1,17 @@
+import {
+  ROOT_OBSERVER_ATTRIBUTE_FILTER,
+  computeCanvasScale,
+  createAlphaPalette,
+  createFramePacer,
+  createRadialGlowSprite,
+  createResizeScheduler,
+  createScrollActivityTracker,
+  isDocumentBackgroundSuspended,
+  isTouchPointerEvent,
+  resolveBackgroundPerfTier,
+  type AlphaPalette,
+} from "./home-shell-background-perf";
+
 type CodeDrop = {
   xNorm: number;
   y: number;
@@ -14,6 +28,13 @@ type CodeRainInk = {
   g: number;
   b: number;
   isDark: boolean;
+};
+
+type WordSprite = {
+  canvas: HTMLCanvasElement;
+  width: number;
+  height: number;
+  wordWidth: number;
 };
 
 type HomeShellCodeRainWindow = Window & {
@@ -33,6 +54,7 @@ const DEFAULT_KEYWORDS = [
 const GLITCH_CHARS = "01_/<>{}[]*+-";
 const MONO_FONT_FAMILY =
   'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
+const SPRITE_PAD_X = 2;
 
 const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, value));
@@ -142,21 +164,36 @@ export function initHomeShellCodeRainBackground() {
   const maxDrops = clamp(Number(canvas.dataset.count ?? "42") || 42, 16, 64);
   const reducedMedia = matchMedia(REDUCED_MOTION_MEDIA_QUERY);
   let prefersReduced = reducedMedia.matches;
-  const dpr = () => Math.min(2, window.devicePixelRatio || 1);
+  let perfTier = resolveBackgroundPerfTier();
   const controller = new AbortController();
 
   let ink = resolveInk(canvas);
+  let inkPalette: AlphaPalette = createAlphaPalette(ink.r, ink.g, ink.b, 64);
+  let glowSprite = createRadialGlowSprite(ink.r, ink.g, ink.b, 96, 0.28);
   const widthCache = new Map<string, number>();
+  const spriteCache = new Map<string, WordSprite>();
+  let spriteScale = 1;
+
+  const clearSpriteCache = () => {
+    spriteCache.clear();
+  };
+
+  const rebuildInkAssets = () => {
+    ink = resolveInk(canvas);
+    inkPalette = createAlphaPalette(ink.r, ink.g, ink.b, 64);
+    glowSprite = createRadialGlowSprite(ink.r, ink.g, ink.b, 96, 0.28);
+    clearSpriteCache();
+  };
 
   const state: {
     w: number;
     h: number;
+    scale: number;
     rectLeft: number;
     rectTop: number;
     drops: CodeDrop[];
     raf: number;
     elapsed: number;
-    lastTimestamp: number;
     cursor: {
       x: number;
       y: number;
@@ -168,12 +205,12 @@ export function initHomeShellCodeRainBackground() {
   } = {
     w: 0,
     h: 0,
+    scale: 1,
     rectLeft: 0,
     rectTop: 0,
     drops: [],
     raf: 0,
     elapsed: 0,
-    lastTimestamp: 0,
     cursor: {
       x: -999,
       y: -999,
@@ -184,8 +221,13 @@ export function initHomeShellCodeRainBackground() {
     },
   };
 
-  const inkRgba = (alpha: number) =>
-    `rgba(${ink.r}, ${ink.g}, ${ink.b}, ${clamp(alpha, 0, 1)})`;
+  const pacer = createFramePacer(() => perfTier, {
+    activeFps: 60,
+    idleFps: 30,
+    scrollFps: 20,
+  });
+
+  const inkRgba = (alpha: number) => inkPalette.sample(alpha);
 
   const getWordWidth = (word: string, size: number) => {
     const key = `${size}:${word}`;
@@ -200,22 +242,82 @@ export function initHomeShellCodeRainBackground() {
     return measured;
   };
 
+  const getWordSprite = (word: string, size: number): WordSprite | null => {
+    if (
+      typeof document.createElement !== "function" ||
+      typeof ctx.drawImage !== "function"
+    ) {
+      return null;
+    }
+    const key = `${size}:${word}`;
+    const cached = spriteCache.get(key);
+    if (cached) return cached;
+
+    const wordWidth = getWordWidth(word, size);
+    const cssWidth = Math.ceil(wordWidth + SPRITE_PAD_X * 2);
+    const cssHeight = Math.ceil(size * 1.6);
+    const offscreen = document.createElement("canvas");
+    if (!(offscreen instanceof HTMLCanvasElement)) return null;
+    offscreen.width = Math.max(1, Math.ceil(cssWidth * spriteScale));
+    offscreen.height = Math.max(1, Math.ceil(cssHeight * spriteScale));
+    const offCtx = offscreen.getContext("2d", { alpha: true });
+    if (!offCtx) return null;
+
+    offCtx.setTransform(spriteScale, 0, 0, spriteScale, 0, 0);
+    offCtx.font = `${size}px ${MONO_FONT_FAMILY}`;
+    offCtx.textBaseline = "middle";
+    offCtx.fillStyle = inkRgba(1);
+    offCtx.fillText(word, SPRITE_PAD_X, cssHeight * 0.5);
+
+    const sprite: WordSprite = {
+      canvas: offscreen,
+      width: cssWidth,
+      height: cssHeight,
+      wordWidth,
+    };
+    spriteCache.set(key, sprite);
+    return sprite;
+  };
+
   const resize = () => {
+    perfTier = resolveBackgroundPerfTier();
     const rect = canvas.getBoundingClientRect();
-    const scale = dpr();
     state.rectLeft = rect.left ?? 0;
     state.rectTop = rect.top ?? 0;
     const prevH = state.h || rect.height || 1;
-    state.w = Math.max(1, Math.floor(rect.width));
-    state.h = Math.max(1, Math.floor(rect.height));
-    canvas.width = Math.floor(state.w * scale);
-    canvas.height = Math.floor(state.h * scale);
+    const nextW = Math.max(1, Math.floor(rect.width));
+    const nextH = Math.max(1, Math.floor(rect.height));
+    const scale = computeCanvasScale(nextW, nextH, perfTier);
+    const backingW = Math.floor(nextW * scale);
+    const backingH = Math.floor(nextH * scale);
+
+    state.w = nextW;
+    state.h = nextH;
+    state.scale = scale;
+
+    if (spriteScale !== scale) {
+      spriteScale = scale;
+      clearSpriteCache();
+    }
+
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+    }
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
+    const compact = perfTier.mobile || perfTier.coarsePointer;
+    const areaDivisor = compact ? 30000 : perfTier.lowPower ? 30000 : 28000;
+    const minCount = compact ? 14 : 20;
+    const maxResponsive = compact
+      ? Math.min(26, maxDrops)
+      : perfTier.lowPower
+        ? Math.min(34, maxDrops)
+        : maxDrops;
     const responsiveCount = clamp(
-      Math.round((state.w * state.h) / 26000),
-      20,
-      maxDrops,
+      Math.round((state.w * state.h) / areaDivisor),
+      minCount,
+      maxResponsive,
     );
     if (state.drops.length === 0) {
       state.drops = Array.from({ length: responsiveCount }, (_, index) =>
@@ -239,6 +341,7 @@ export function initHomeShellCodeRainBackground() {
     ctx.clearRect(0, 0, state.w, state.h);
 
     const focusRadius = clamp(Math.min(state.w, state.h) * 0.19, 115, 185);
+    const focusRadiusSq = focusRadius * focusRadius;
 
     if (!prefersReduced) {
       state.elapsed += dtScale;
@@ -258,30 +361,44 @@ export function initHomeShellCodeRainBackground() {
       }
     }
 
-    if (
-      !prefersReduced &&
-      state.cursor.presence > 0.02 &&
-      typeof ctx.createRadialGradient === "function"
-    ) {
-      const aura = ctx.createRadialGradient(
-        state.cursor.x,
-        state.cursor.y,
-        0,
-        state.cursor.x,
-        state.cursor.y,
-        focusRadius,
-      );
-      aura.addColorStop(
-        0,
-        inkRgba((ink.isDark ? 0.055 : 0.03) * state.cursor.presence),
-      );
-      aura.addColorStop(1, inkRgba(0));
-      ctx.fillStyle = aura;
-      ctx.fillRect(0, 0, state.w, state.h);
+    if (!prefersReduced && state.cursor.presence > 0.02) {
+      const auraAlpha = (ink.isDark ? 0.055 : 0.03) * state.cursor.presence;
+      if (glowSprite && typeof ctx.drawImage === "function") {
+        ctx.globalAlpha = clamp(auraAlpha, 0, 1);
+        ctx.drawImage(
+          glowSprite,
+          state.cursor.x - focusRadius,
+          state.cursor.y - focusRadius,
+          focusRadius * 2,
+          focusRadius * 2,
+        );
+        ctx.globalAlpha = 1;
+      } else if (typeof ctx.createRadialGradient === "function") {
+        const aura = ctx.createRadialGradient(
+          state.cursor.x,
+          state.cursor.y,
+          0,
+          state.cursor.x,
+          state.cursor.y,
+          focusRadius,
+        );
+        aura.addColorStop(0, inkRgba(auraAlpha));
+        aura.addColorStop(1, inkRgba(0));
+        ctx.fillStyle = aura;
+        ctx.fillRect(
+          state.cursor.x - focusRadius,
+          state.cursor.y - focusRadius,
+          focusRadius * 2,
+          focusRadius * 2,
+        );
+      }
     }
 
     ctx.textBaseline = "middle";
     const focusLerp = 1 - Math.pow(1 - 0.14, dtScale);
+    const darkBoost = ink.isDark ? 0.07 : 0;
+    const focusBoostScale = ink.isDark ? 0.56 : 0.44;
+    let lastFontSize = -1;
 
     for (const drop of state.drops) {
       const px = drop.xNorm * state.w;
@@ -290,11 +407,11 @@ export function initHomeShellCodeRainBackground() {
       if (!prefersReduced) {
         let targetFocus = 0;
         if (state.cursor.presence > 0.02) {
-          const d = Math.hypot(
-            px + wordW * 0.5 - state.cursor.x,
-            drop.y - state.cursor.y,
-          );
-          if (d < focusRadius) {
+          const dx = px + wordW * 0.5 - state.cursor.x;
+          const dy = drop.y - state.cursor.y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < focusRadiusSq) {
+            const d = Math.sqrt(dSq);
             targetFocus =
               Math.pow(1 - d / focusRadius, 1.35) * state.cursor.presence;
           }
@@ -320,30 +437,50 @@ export function initHomeShellCodeRainBackground() {
         drop.glitchTick = 0;
       }
 
-      let displayWord = drop.word;
-      if (drop.glitchTick > 1 && displayWord.length > 0) {
-        const charIdx =
-          Math.floor(state.elapsed + drop.xNorm * 100) % displayWord.length;
-        const glitchChar =
-          GLITCH_CHARS[
-            Math.floor(state.elapsed * 2 + charIdx) % GLITCH_CHARS.length
-          ];
-        displayWord =
-          displayWord.slice(0, charIdx) +
-          glitchChar +
-          displayWord.slice(charIdx + 1);
-      }
-
-      const darkBoost = ink.isDark ? 0.07 : 0;
       const alpha = clamp(
-        drop.baseAlpha + darkBoost + drop.focus * (ink.isDark ? 0.56 : 0.44),
+        drop.baseAlpha + darkBoost + drop.focus * focusBoostScale,
         0,
         0.82,
       );
 
-      ctx.font = `${drop.size}px ${MONO_FONT_FAMILY}`;
-      ctx.fillStyle = inkRgba(alpha);
-      ctx.fillText(displayWord, px, drop.y);
+      const isGlitched = drop.glitchTick > 1 && drop.word.length > 0;
+      const sprite =
+        !prefersReduced && !isGlitched
+          ? getWordSprite(drop.word, drop.size)
+          : null;
+
+      if (sprite) {
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(
+          sprite.canvas,
+          px - SPRITE_PAD_X,
+          drop.y - sprite.height * 0.5,
+          sprite.width,
+          sprite.height,
+        );
+        ctx.globalAlpha = 1;
+      } else {
+        let displayWord = drop.word;
+        if (isGlitched) {
+          const charIdx =
+            Math.floor(state.elapsed + drop.xNorm * 100) % displayWord.length;
+          const glitchChar =
+            GLITCH_CHARS[
+              Math.floor(state.elapsed * 2 + charIdx) % GLITCH_CHARS.length
+            ];
+          displayWord =
+            displayWord.slice(0, charIdx) +
+            glitchChar +
+            displayWord.slice(charIdx + 1);
+        }
+
+        if (lastFontSize !== drop.size) {
+          ctx.font = `${drop.size}px ${MONO_FONT_FAMILY}`;
+          lastFontSize = drop.size;
+        }
+        ctx.fillStyle = inkRgba(alpha);
+        ctx.fillText(displayWord, px, drop.y);
+      }
 
       if (drop.focus > 0.42) {
         ctx.fillStyle = inkRgba((drop.focus - 0.42) * 1.1);
@@ -355,42 +492,77 @@ export function initHomeShellCodeRainBackground() {
         );
       }
     }
+    ctx.globalAlpha = 1;
   };
 
-  const tick = (timestamp: number) => {
-    const dt =
-      state.lastTimestamp > 0 ? timestamp - state.lastTimestamp : 16.667;
-    state.lastTimestamp = timestamp;
-    const dtScale = clamp(dt / 16.667, 0.4, 2.4);
-    draw(dtScale);
-    state.raf = requestAnimationFrame(tick);
-  };
+  const scrollTracker = createScrollActivityTracker(controller.signal);
 
   const stop = () => {
     cancelAnimationFrame(state.raf);
     state.raf = 0;
-    state.lastTimestamp = 0;
+    pacer.reset();
+  };
+
+  const tick = (timestamp: number) => {
+    if (isDocumentBackgroundSuspended()) {
+      stop();
+      return;
+    }
+
+    const isInteractive = state.cursor.active || state.cursor.presence > 0.02;
+    const pacing = pacer.shouldDraw(
+      timestamp,
+      isInteractive,
+      scrollTracker.isScrolling(),
+    );
+
+    if (pacing.draw) {
+      const startMs =
+        typeof performance !== "undefined" &&
+        typeof performance.now === "function"
+          ? performance.now()
+          : 0;
+      draw(pacing.dtScale);
+      if (startMs > 0) {
+        pacer.recordDrawDuration(performance.now() - startMs);
+      }
+    }
+
+    state.raf = requestAnimationFrame(tick);
   };
 
   const start = () => {
-    if (!state.raf) {
-      state.lastTimestamp = 0;
+    if (!state.raf && !prefersReduced && !isDocumentBackgroundSuspended()) {
+      pacer.reset();
       state.raf = requestAnimationFrame(tick);
     }
   };
 
+  let lastTheme = document.documentElement.dataset.theme;
   const themeObserver = new MutationObserver(() => {
-    ink = resolveInk(canvas);
-    if (prefersReduced && document.visibilityState !== "hidden") {
-      draw(1);
+    const nextTheme = document.documentElement.dataset.theme;
+    const themeChanged = nextTheme !== lastTheme;
+    lastTheme = nextTheme;
+    if (themeChanged) {
+      rebuildInkAssets();
+    }
+    if (isDocumentBackgroundSuspended()) {
+      stop();
+      return;
+    }
+    if (prefersReduced) {
+      if (themeChanged) draw(1);
+    } else {
+      start();
     }
   });
   themeObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["data-theme"],
+    attributeFilter: [...ROOT_OBSERVER_ATTRIBUTE_FILTER],
   });
 
   const onPointerMove = (event: PointerEvent) => {
+    if (isTouchPointerEvent(event)) return;
     state.cursor.tx = event.clientX - state.rectLeft;
     state.cursor.ty = event.clientY - state.rectTop;
     state.cursor.active = true;
@@ -405,27 +577,28 @@ export function initHomeShellCodeRainBackground() {
     if (prefersReduced) {
       stop();
       state.cursor.active = false;
-      if (document.visibilityState !== "hidden") {
+      if (!isDocumentBackgroundSuspended()) {
         draw(1);
       }
-    } else if (document.visibilityState !== "hidden") {
+    } else if (!isDocumentBackgroundSuspended()) {
       start();
     }
   };
 
   const onVisibility = () => {
-    if (document.visibilityState === "hidden") stop();
+    if (isDocumentBackgroundSuspended()) stop();
     else if (prefersReduced) draw(1);
     else start();
   };
 
-  const onResize = () => {
+  const onResize = createResizeScheduler(() => {
     resize();
     if (prefersReduced) draw(1);
-  };
+  }, controller.signal);
 
   const cleanup = () => {
     stop();
+    clearSpriteCache();
     themeObserver.disconnect();
     controller.abort();
   };
@@ -433,6 +606,10 @@ export function initHomeShellCodeRainBackground() {
   browserWindow.__homeShellCodeRainBackgroundCleanup = cleanup;
 
   window.addEventListener("resize", onResize, {
+    passive: true,
+    signal: controller.signal,
+  });
+  window.addEventListener("scroll", scrollTracker.onScroll, {
     passive: true,
     signal: controller.signal,
   });

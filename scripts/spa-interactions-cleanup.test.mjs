@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  computeCanvasScale,
+  createFramePacer,
+} from "../src/scripts/home-shell-background-perf.ts";
+import {
   cleanupHomeShellCodeRainBackground,
   initHomeShellCodeRainBackground,
 } from "../src/scripts/home-shell-code-rain-background.ts";
@@ -986,4 +990,142 @@ test("content background stays asleep at 0 RAF when idle, wakes on pointermove, 
 
   cleanupHomeShellContentBackground();
   assert.equal(env.observers[0].disconnected, true);
+});
+
+test("background perf helpers cap Retina/4K backing-store scale and pace 120Hz/idle/scroll frames", (t) => {
+  installGlobals(t, {
+    window: { devicePixelRatio: 2 },
+  });
+
+  // 4K/5K logical viewport at DPR 2 is capped by pixel budget instead of allocating 5120x2880
+  const desktop4kScale = computeCanvasScale(2560, 1440, {
+    mobile: false,
+    coarsePointer: false,
+    lowPower: false,
+  });
+  assert.equal(desktop4kScale, 1);
+
+  // Standard laptop logical viewport stays crisp (~1.25-1.5x) without full 2x overdraw
+  const laptopScale = computeCanvasScale(1440, 900, {
+    mobile: false,
+    coarsePointer: false,
+    lowPower: false,
+  });
+  assert.ok(laptopScale >= 1.25 && laptopScale <= 1.5);
+
+  // Mobile/coarse viewport caps DPR at <= 1.25; lowPower caps at 1
+  const mobileScale = computeCanvasScale(390, 844, {
+    mobile: true,
+    coarsePointer: true,
+    lowPower: false,
+  });
+  assert.equal(mobileScale, 1.25);
+
+  const lowPowerScale = computeCanvasScale(1280, 720, {
+    mobile: false,
+    coarsePointer: false,
+    lowPower: true,
+  });
+  assert.equal(lowPowerScale, 1);
+
+  // Frame pacer drops intermediate 120Hz (8.3ms) frames when capped to 60fps interactive / 30fps idle / 20fps scroll
+  const pacer = createFramePacer(
+    () => ({ mobile: false, coarsePointer: false, lowPower: false }),
+    { activeFps: 60, idleFps: 30, scrollFps: 20 },
+  );
+  assert.equal(pacer.shouldDraw(100, true, false).draw, true);
+  assert.equal(pacer.shouldDraw(108.3, true, false).draw, false);
+  assert.equal(pacer.shouldDraw(116.7, true, false).draw, true);
+  // Idle ambient drifts at 30fps (skips 16.7ms step, draws at 33.4ms)
+  assert.equal(pacer.shouldDraw(133.4, false, false).draw, false);
+  assert.equal(pacer.shouldDraw(150.1, false, false).draw, true);
+  // Active scrolling yields to 20fps (skips 33.4ms step, draws at 50.1ms)
+  assert.equal(pacer.shouldDraw(183.5, true, true).draw, false);
+  assert.equal(pacer.shouldDraw(200.2, true, true).draw, true);
+});
+
+test("content background ignores touch pointermove to keep mobile scrolling idle", (t) => {
+  const contentEnv = createSimpleCanvasEnv(t, {
+    selector: ".content-bg__canvas",
+    reduced: false,
+    cssProps: {
+      "--content-bg-ink": () => "#12161f",
+      "--content-bg-grid-size": () => "24px",
+      "--content-bg-grid-major-size": () => "120px",
+    },
+    onCleanup: () => cleanupHomeShellContentBackground(),
+  });
+  initHomeShellContentBackground();
+  contentEnv.browser.dispatchEvent(
+    Object.assign(new Event("pointermove"), {
+      clientX: 160,
+      clientY: 120,
+      pointerType: "touch",
+    }),
+  );
+  assert.equal(contentEnv.frames.size, 0);
+  cleanupHomeShellContentBackground();
+});
+
+test("code-rain animated mode caches keyword sprites and suspends during route transitions and lightbox", (t) => {
+  const rainEnv = createSimpleCanvasEnv(t, {
+    selector: ".coderain__canvas",
+    dataset: {
+      keywords: JSON.stringify(["Astro", "TypeScript", "MDX"]),
+      count: "24",
+    },
+    reduced: false,
+    cssProps: {
+      "--coderain-ink": () => "#141820",
+    },
+    onCleanup: () => cleanupHomeShellCodeRainBackground(),
+  });
+  const rootClasses = new Set();
+  rainEnv.root.classList = {
+    add: (cls) => rootClasses.add(cls),
+    remove: (cls) => rootClasses.delete(cls),
+    contains: (cls) => rootClasses.has(cls),
+  };
+
+  initHomeShellCodeRainBackground();
+  assert.equal(rainEnv.frames.size, 1);
+
+  // First animated frame builds sprites once and blits every drop with drawImage
+  rainEnv.stepFrame();
+  const initialFillText = rainEnv.getFillTextCalls();
+  const initialDrawImage = rainEnv.getDrawImageCalls();
+  assert.ok(
+    initialDrawImage >= 20,
+    "expected animated code-rain to draw cached word sprites",
+  );
+
+  // Advance past 30fps idle interval (~34ms -> 2 steps of 16.667ms); sprite cache avoids extra fillText calls
+  rainEnv.stepFrame();
+  rainEnv.stepFrame();
+  assert.equal(
+    rainEnv.getFillTextCalls(),
+    initialFillText,
+    "expected cached word sprites to avoid re-rasterizing fillText on subsequent frames",
+  );
+  assert.ok(rainEnv.getDrawImageCalls() > initialDrawImage);
+
+  // Route transition suspends rAF loop immediately and resumes once unlocked
+  rainEnv.root.dataset.routeTransitioning = "true";
+  rainEnv.observers[0].callback([]);
+  assert.equal(rainEnv.frames.size, 0);
+
+  delete rainEnv.root.dataset.routeTransitioning;
+  rainEnv.observers[0].callback([]);
+  assert.equal(rainEnv.frames.size, 1);
+
+  // Fullscreen lightbox class also suspends rAF loop and resumes on close
+  rainEnv.root.classList.add("content-image-lightbox-open");
+  rainEnv.observers[0].callback([]);
+  assert.equal(rainEnv.frames.size, 0);
+
+  rainEnv.root.classList.remove("content-image-lightbox-open");
+  rainEnv.observers[0].callback([]);
+  assert.equal(rainEnv.frames.size, 1);
+
+  cleanupHomeShellCodeRainBackground();
 });
