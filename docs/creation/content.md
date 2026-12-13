@@ -114,17 +114,17 @@ caption: 'Clear air after midnight above the ridge line.'
 ---
 ```
 
-| Field                                         | Description                                                                                              |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| title                                         | Photo title (**required**)                                                                               |
-| image                                         | Local `./images/...` file, root-relative `/...` path, or `http(s)://` URL (**required**)                 |
-| alt / caption                                 | Accessible description (`alt` falls back to `title`) and hover/lightbox caption                          |
-| takenAt                                       | Capture timestamp (`YYYY-MM-DD` or `YYYY-MM-DD HH:mm`), prioritized over EXIF & Git time                 |
-| location / coordinates / latitude / longitude | Location label and GPS coordinates (`altitude` also supported)                                           |
-| device / camera / lens                        | Device model (e.g. `Apple iPhone 16 Pro`) and lens specification                                         |
-| iso / focalLength / ev / aperture / shutter   | Apple Photos 5-item exposure strip (auto-formatted as `ISO`, `mm`, `ev`, `ƒ/`, `s`)                      |
-| megapixels / dimensions / format / fileSize   | Image specs and `colorSpace` (e.g. `48 MP`, `8064 × 6048`, `HEIF`, `Display P3`)                         |
-| livePhoto / hdr / raw / mode / album          | Mode & media badges (`LIVE`, `HDR`, `RAW`/`ProRAW`, `Night Mode`, album pill)                            |
+| Field                                         | Description                                                                                                                       |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| title                                         | Photo title (**required**)                                                                                                        |
+| image                                         | Local `./images/...` file, root-relative `/...` path, or `http(s)://` URL (**required**)                                          |
+| alt / caption                                 | Accessible description (`alt` falls back to `title`) and hover/lightbox caption                                                   |
+| takenAt                                       | Capture timestamp (`YYYY-MM-DD` or `YYYY-MM-DD HH:mm`), prioritized over EXIF & Git time                                          |
+| location / coordinates / latitude / longitude | Location label and GPS coordinates (`altitude` also supported)                                                                    |
+| device / camera / lens                        | Device model (e.g. `Apple iPhone 16 Pro`) and lens specification                                                                  |
+| iso / focalLength / ev / aperture / shutter   | Apple Photos 5-item exposure strip (auto-formatted as `ISO`, `mm`, `ev`, `ƒ/`, `s`)                                               |
+| megapixels / dimensions / format / fileSize   | Image specs and `colorSpace` (e.g. `48 MP`, `8064 × 6048`, `HEIF`, `Display P3`)                                                  |
+| livePhoto / hdr / raw / mode / album          | Mode & media badges (`LIVE`, `HDR`, `RAW`/`ProRAW`, `Night Mode`, album pill)                                                     |
 | featured / aspect / published                 | Featured star frame, ratio override (`auto` keeps native Masonry ratio, or `landscape`/`portrait`/`square`/`wide`), or draft flag |
 
 ## Fixed Page Frontmatter
