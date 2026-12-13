@@ -20,6 +20,7 @@ export const TEMPLATE_STARTER_PATHS = [
   "src/content/blog/template",
   "src/content/note/thoughts/first-note.mdx",
   "src/content/project/astro-star-template.mdx",
+  "src/content/moment/template",
 ];
 
 export const defaultArticleActions = {

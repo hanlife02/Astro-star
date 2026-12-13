@@ -125,6 +125,17 @@ const HOME_SHELL_PAGE_MODULES = [
     },
   },
   {
+    name: "moment-background",
+    selector: ".moment-bg__canvas",
+    load: async () => {
+      const module = await import("./home-shell-moment-background");
+      return {
+        initialize: module.initHomeShellMomentBackground,
+        cleanup: module.cleanupHomeShellMomentBackground,
+      };
+    },
+  },
+  {
     name: "waline",
     selector: "[data-article-waline], .waline-comment-count",
     load: async () => {
@@ -182,6 +193,17 @@ const HOME_SHELL_PAGE_MODULES = [
       return {
         initialize: module.initHomeShellContentImageLightbox,
         cleanup: module.cleanupHomeShellContentImageLightbox,
+      };
+    },
+  },
+  {
+    name: "moment-gallery",
+    selector: "[data-moment-gallery]",
+    load: async () => {
+      const module = await import("./home-shell-moment");
+      return {
+        initialize: module.initHomeShellMomentGallery,
+        cleanup: module.cleanupHomeShellMomentGallery,
       };
     },
   },

@@ -15,6 +15,7 @@ interface Frontmatter {
   routeSlug?: unknown;
   slug?: unknown;
   tags?: unknown;
+  takenAt?: unknown;
   updatedAt?: unknown;
 }
 
@@ -39,7 +40,7 @@ const GIT_TIMESTAMPS_PATH = join(
 );
 
 interface ContentRouteEntry {
-  collection: "blog" | "note" | "page" | "project";
+  collection: "blog" | "moment" | "note" | "page" | "project";
   date: Date;
   id: string;
   path: string;
@@ -158,7 +159,8 @@ function getEntries(options?: SitemapLastmodOptions) {
     const contentPath = `src/content/${relativeContentPath}`;
     const [collection] = relativeContentPath.split("/");
 
-    if (!["blog", "note", "page", "project"].includes(collection)) return [];
+    if (!["blog", "moment", "note", "page", "project"].includes(collection))
+      return [];
 
     const source = readFileSync(path, "utf8");
     const frontmatter = parseFrontmatter(source);
@@ -174,9 +176,16 @@ function getEntries(options?: SitemapLastmodOptions) {
     }
 
     const gitTimestamp = gitTimestamps[contentPath];
+    const takenAt =
+      collection === "moment"
+        ? resolveContentDates(
+            { createdAt: getDateFrontmatterValue(frontmatter.takenAt) },
+            { createdAt: null, updatedAt: null },
+          ).createdAt
+        : null;
     const { createdAt, updatedAt } = resolveContentDates(
       {
-        createdAt: getDateFrontmatterValue(frontmatter.createdAt),
+        createdAt: takenAt ?? getDateFrontmatterValue(frontmatter.createdAt),
         updatedAt: getDateFrontmatterValue(frontmatter.updatedAt),
       },
       {
@@ -215,6 +224,12 @@ export function createSitemapLastmodSerializer(
   for (const entry of entries) {
     if (entry.collection === "page") {
       setLatest(lastmodByPath, `/${entry.id}/`, entry.date);
+      setLatest(lastmodByPath, "/", entry.date);
+      continue;
+    }
+
+    if (entry.collection === "moment") {
+      setLatest(lastmodByPath, "/moment/", entry.date);
       setLatest(lastmodByPath, "/", entry.date);
       continue;
     }

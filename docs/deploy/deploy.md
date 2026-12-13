@@ -136,17 +136,18 @@ Open your forked repo on GitHub (`Settings -> Secrets and variables -> Actions`)
 
 #### Optional Repository Secrets (`Actions -> Secrets`)
 
-| Secret                                  | Default | Description                                                                                               |
-| --------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
-| `WALINE_SERVER_URL`                     | empty   | Waline comment server URL (`PUBLIC_WALINE_SERVER_URL` is also supported)                                  |
-| `GH_TOKEN`                              | empty   | Read-only GitHub PAT used by the repository card API at runtime and written to server `.env`              |
-| `CODETIME_TOKEN`                        | empty   | CodeTime token used during homepage prerendering and written to server `.env`                             |
-| `ALGOLIA_ADMIN_API_KEY`                 | empty   | Algolia admin API key used by `pnpm run algolia:sync`                                                     |
-| `ALGOLIA_WRITE_API_KEY`                 | empty   | Algolia write API key used by `pnpm run algolia:sync`                                                     |
-| `SUBSCRIPTIONS_SMTP_PASSWORD`           | empty   | SMTP password for email subscriptions (must be paired with `SUBSCRIPTIONS_SMTP_USER`)                     |
-| `SUBSCRIPTIONS_TELEGRAM_BOT_TOKEN`      | empty   | Telegram Bot token from `@BotFather` for Telegram subscriptions                                           |
-| `SUBSCRIPTIONS_TELEGRAM_WEBHOOK_SECRET` | empty   | Random secret token used to verify incoming Telegram webhook requests                                     |
-| `ACTIONS_PAT`                           | empty   | Upstream maintainer PAT for cross-repo docs dispatch and `main -> Ethan` sync; normal forks do not use it |
+| Secret                                  | Default | Description                                                                                                       |
+| --------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
+| `WALINE_SERVER_URL`                     | empty   | Waline comment server URL (`PUBLIC_WALINE_SERVER_URL` is also supported)                                          |
+| `GH_TOKEN`                              | empty   | Read-only GitHub PAT used by the repository card API at runtime and written to server `.env`                      |
+| `CODETIME_TOKEN`                        | empty   | CodeTime token used during homepage prerendering and written to server `.env`                                     |
+| `ALGOLIA_ADMIN_API_KEY`                 | empty   | Algolia admin API key used by `pnpm run algolia:sync`                                                             |
+| `ALGOLIA_WRITE_API_KEY`                 | empty   | Algolia write API key used by `pnpm run algolia:sync`                                                             |
+| `SUBSCRIPTIONS_SMTP_PASSWORD`           | empty   | SMTP password for email subscriptions (must be paired with `SUBSCRIPTIONS_SMTP_USER`)                             |
+| `SUBSCRIPTIONS_TELEGRAM_BOT_TOKEN`      | empty   | Telegram Bot token from `@BotFather` for Telegram subscriptions                                                   |
+| `SUBSCRIPTIONS_TELEGRAM_WEBHOOK_SECRET` | empty   | Random secret token used to verify incoming Telegram webhook requests                                             |
+| `MOMENT_ADMIN_SECRET`                   | empty   | Initial setup secret (min 8 chars) used once to bind your iPhone Face ID / WebAuthn Passkey for `/moment/#upload` |
+| `ACTIONS_PAT`                           | empty   | Upstream maintainer PAT for cross-repo docs dispatch and `main -> Ethan` sync; normal forks do not use it         |
 
 GitHub Actions automatically provides the `github.token` context for the current workflow, so do not create it as a repository secret. Use a separate read-only PAT for `GH_TOKEN`, and never reuse a write-capable `ACTIONS_PAT` in the server runtime.
 
@@ -154,20 +155,21 @@ GitHub Actions automatically provides the `github.token` context for the current
 
 Configure these under the **Variables** tab (`Settings -> Secrets and variables -> Actions -> Variables`):
 
-| Variable                              | Default                               | Description                                                                   |
-| ------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------- |
-| `SSH_USER`                            | `ubuntu`                              | SSH login username                                                            |
-| `SSH_PORT`                            | `22`                                  | SSH port                                                                      |
-| `DEPLOY_PATH`                         | `~/Astro-star`                        | Target deployment directory on the server                                     |
-| `PM2_APP_NAME`                        | `Astro-star`                          | PM2 application process name                                                  |
-| `APP_PORT`                            | `4321`                                | Node server listening port                                                    |
-| `SUBSCRIPTIONS_BARK`                  | empty                                 | Set to `true` to enable the Bark push subscription channel                    |
-| `SUBSCRIPTIONS_DB_PATH`               | `.subscriptions/subscriptions.sqlite` | SQLite database file path storing subscriber preferences and delivery records |
-| `SUBSCRIPTIONS_SMTP_HOST`             | empty                                 | SMTP server hostname for email subscriptions                                  |
-| `SUBSCRIPTIONS_SMTP_PORT`             | `587`                                 | SMTP server port                                                              |
-| `SUBSCRIPTIONS_SMTP_FROM`             | empty                                 | Sender address for subscription emails (e.g. `Astro-star <mail@example.com>`) |
-| `SUBSCRIPTIONS_SMTP_USER`             | empty                                 | SMTP login username (paired with `SUBSCRIPTIONS_SMTP_PASSWORD`)               |
-| `SUBSCRIPTIONS_TELEGRAM_BOT_USERNAME` | empty                                 | Telegram Bot username without `@` (5--32 alphanumeric/underscore characters)  |
+| Variable                              | Default                               | Description                                                                      |
+| ------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------- |
+| `SSH_USER`                            | `ubuntu`                              | SSH login username                                                               |
+| `SSH_PORT`                            | `22`                                  | SSH port                                                                         |
+| `DEPLOY_PATH`                         | `~/Astro-star`                        | Target deployment directory on the server                                        |
+| `PM2_APP_NAME`                        | `Astro-star`                          | PM2 application process name                                                     |
+| `APP_PORT`                            | `4321`                                | Node server listening port                                                       |
+| `SUBSCRIPTIONS_BARK`                  | empty                                 | Set to `true` to enable the Bark push subscription channel                       |
+| `SUBSCRIPTIONS_DB_PATH`               | `.subscriptions/subscriptions.sqlite` | SQLite database file path storing subscriber preferences and delivery records    |
+| `SUBSCRIPTIONS_SMTP_HOST`             | empty                                 | SMTP server hostname for email subscriptions                                     |
+| `SUBSCRIPTIONS_SMTP_PORT`             | `587`                                 | SMTP server port                                                                 |
+| `SUBSCRIPTIONS_SMTP_FROM`             | empty                                 | Sender address for subscription emails (e.g. `Astro-star <mail@example.com>`)    |
+| `SUBSCRIPTIONS_SMTP_USER`             | empty                                 | SMTP login username (paired with `SUBSCRIPTIONS_SMTP_PASSWORD`)                  |
+| `SUBSCRIPTIONS_TELEGRAM_BOT_USERNAME` | empty                                 | Telegram Bot username without `@` (5--32 alphanumeric/underscore characters)     |
+| `MOMENT_DATA_DIR`                     | `.moments`                            | Persistent directory storing Moment Passkey SQLite data and uploaded WebP photos |
 
 > Tip: If you update Secrets or Variables without changing source files, open the **Actions** tab and trigger **Build & Deploy** manually (`Run workflow`) so the source-hash cache is bypassed and the new settings are synced to the server.
 
