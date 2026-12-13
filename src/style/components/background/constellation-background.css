@@ -18,6 +18,7 @@
   height: 100%;
   display: block;
   opacity: 0.92;
+  transform: translateZ(0);
 }
 
 :root[data-theme="dark"] {
