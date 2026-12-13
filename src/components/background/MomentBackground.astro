@@ -1,0 +1,15 @@
+---
+import "../../style/components/background/moment-background.css";
+
+interface Props {
+  density?: number;
+  speed?: number;
+}
+
+const { density = 1, speed = 1 } = Astro.props satisfies Props;
+---
+
+<div class="moment-bg" aria-hidden="true">
+  <canvas class="moment-bg__canvas" data-density={density} data-speed={speed}
+  ></canvas>
+</div>

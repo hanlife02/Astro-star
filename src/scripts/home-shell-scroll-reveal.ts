@@ -12,6 +12,7 @@ const REVEAL_SELECTOR = [
   ".content-page-header",
   ".collection-archive-year",
   ".collection-archive-item",
+  ".moment-card",
   ".app-panel-item:not([data-friend-link-card])",
   ".friend-feed-item",
   ".link-owner-info",
@@ -21,6 +22,32 @@ const REVEAL_SELECTOR = [
   ".home-footer",
   ":is(.content-page-body, .article-reading-paper) > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, pre, figure, table, details, .content-code-block, .content-repo-card)",
 ].join(", ");
+
+function sortRevealElements(raw: HTMLElement[]): HTMLElement[] {
+  const orderedIndices: number[] = [];
+  const orderedCards: Array<{ el: HTMLElement; order: number; idx: number }> =
+    [];
+
+  raw.forEach((el, idx) => {
+    const rawOrder = el.dataset?.momentOrder;
+    if (rawOrder !== undefined && rawOrder !== "") {
+      const parsed = Number.parseInt(rawOrder, 10);
+      if (Number.isFinite(parsed)) {
+        orderedIndices.push(idx);
+        orderedCards.push({ el, order: parsed, idx });
+      }
+    }
+  });
+
+  if (orderedCards.length <= 1) return raw;
+
+  orderedCards.sort((a, b) => a.order - b.order || a.idx - b.idx);
+  const copy = [...raw];
+  orderedIndices.forEach((slotIdx, i) => {
+    copy[slotIdx] = orderedCards[i].el;
+  });
+  return copy;
+}
 
 export function initHomeShellScrollReveal() {
   const browserWindow = window as ScrollRevealWindow;
@@ -35,8 +62,8 @@ export function initHomeShellScrollReveal() {
   const initialViewport: HTMLElement[] = [];
   let nextRevealAt = 0;
   let frame = 0;
-  const elements = Array.from(
-    document.querySelectorAll<HTMLElement>(REVEAL_SELECTOR),
+  const elements = sortRevealElements(
+    Array.from(document.querySelectorAll<HTMLElement>(REVEAL_SELECTOR)),
   );
 
   const observer = new IntersectionObserver(

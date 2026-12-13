@@ -177,6 +177,11 @@ test("config:extract -> config:apply round-trips articleActions & rssLanguage wi
     "src/content/blog/personal/my-post.mdx",
     "---\ntitle: My Personal Post\ndescription: Kept across restore\n---\n\nHello!\n",
   );
+  writeFixtureFile(
+    extractDir,
+    "src/content/moment/personal/my-photo.md",
+    "---\ntitle: My Personal Photo\nimage: ./images/01.webp\n---\n",
+  );
 
   await extractConfig({ rootDir: extractDir });
 
@@ -220,6 +225,11 @@ test("config:extract -> config:apply round-trips articleActions & rssLanguage wi
     applyDir,
     "src/content/project/astro-star-template.mdx",
     "---\nrouteSlug: astro-star\ntitle: Starter Project\ndescription: Demo\n---\n",
+  );
+  writeFixtureFile(
+    applyDir,
+    "src/content/moment/template/2026-03-starlight-observatory.md",
+    "---\ntitle: Starter Moment\nimage: ./images/01.webp\n---\n",
   );
 
   mkdirSync(join(applyDir, "src/data"), { recursive: true });
@@ -281,7 +291,15 @@ test("config:extract -> config:apply round-trips articleActions & rssLanguage wi
     false,
   );
   assert.equal(
+    existsSync(join(applyDir, "src/content/moment/template")),
+    false,
+  );
+  assert.equal(
     existsSync(join(applyDir, "src/content/blog/personal/my-post.mdx")),
+    true,
+  );
+  assert.equal(
+    existsSync(join(applyDir, "src/content/moment/personal/my-photo.md")),
     true,
   );
 

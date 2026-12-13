@@ -14,7 +14,12 @@ import { getWalineServerURL } from "../../utils/waline-server-url";
 interface Props {
   entryId: "about" | "links";
   routePath: string;
-  defaultBackground: "home" | "code-rain" | "constellation" | "content";
+  defaultBackground:
+    | "home"
+    | "code-rain"
+    | "constellation"
+    | "content"
+    | "moment";
   contentClass: string;
   contentAriaLabel: string;
   tocAriaLabel: string;

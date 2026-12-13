@@ -121,6 +121,50 @@ Broken page`;
   ]);
 });
 
+test("audit-content validates moment required fields, image paths, aspect, and takenAt", () => {
+  const validLocalMoment = `---
+title: "Starlight"
+image: ./images/01-starlight.webp
+takenAt: "2026-03-18"
+aspect: wide
+---
+`;
+  assert.deepEqual(auditContentSource("moment", validLocalMoment), []);
+
+  const validRemoteMoment = `---
+title: "Remote Frame"
+image: "https://cdn.example.com/moments/02.webp"
+---
+`;
+  assert.deepEqual(auditContentSource("moment", validRemoteMoment), []);
+
+  const invalidMoment = `---
+title: "Broken Frame"
+image: "//evil.example.com/photo.webp"
+aspect: panoramic
+latitude: 120
+longitude: -200
+takenAt: "2026-02-30"
+---
+`;
+  assert.deepEqual(auditContentSource("moment", invalidMoment), [
+    "invalid image: //evil.example.com/photo.webp",
+    "invalid aspect: panoramic",
+    "invalid latitude: 120",
+    "invalid longitude: -200",
+    "invalid takenAt: 2026-02-30",
+  ]);
+
+  const missingMomentFields = `---
+caption: "No title or image"
+---
+`;
+  assert.deepEqual(auditContentSource("moment", missingMomentFields), [
+    "missing title",
+    "missing image",
+  ]);
+});
+
 test("audit-content sets process.exitCode = 1 when violations exist and leaves exitCode 0 when clean", (t) => {
   const cleanRoot = withTempDir(t, "astro-star-content-clean-");
   mkdirSync(join(cleanRoot, "src", "content", "blog"), { recursive: true });

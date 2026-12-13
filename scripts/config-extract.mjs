@@ -29,6 +29,7 @@ const defaultExampleNav = [
   { label: "Blog", href: "/blog/" },
   { label: "Note", href: "/note/" },
   { label: "Project", href: "/project/" },
+  { label: "Moment", href: "/moment/" },
   { label: "Links", href: "/links/" },
 ];
 
@@ -352,6 +353,7 @@ export async function extractConfig({ rootDir = ROOT } = {}) {
     "src/content/blog",
     "src/content/note",
     "src/content/project",
+    "src/content/moment",
     "public/avatar.svg",
     "public/avatar.webp",
     "public/friend-avatars",

@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -220,6 +221,7 @@ test("built 404 and archive pages exclude Waline and links CSS while target page
   assert.doesNotMatch(notFoundCss, /\.article-comments-thread\b/);
   assert.doesNotMatch(notFoundCss, /\.friend-feed\b/);
   assert.doesNotMatch(notFoundCss, /\.lost-links-list\b/);
+  assert.doesNotMatch(notFoundCss, /\.moment-gallery\b/);
 
   const blogArchiveCss = collectPageCss(join("blog", "index.html"));
   assert.doesNotMatch(blogArchiveCss, /\.wl-content\b/);
@@ -227,6 +229,20 @@ test("built 404 and archive pages exclude Waline and links CSS while target page
   assert.doesNotMatch(blogArchiveCss, /\.friend-feed\b/);
   assert.doesNotMatch(blogArchiveCss, /\.lost-links-list\b/);
   assert.doesNotMatch(blogArchiveCss, /\.not-found-page\b/);
+  assert.doesNotMatch(blogArchiveCss, /\.moment-gallery\b/);
+
+  const momentPageCss = readdirSync(join(BUILD_CLIENT_ROOT, "_astro"))
+    .filter((name) => name.endsWith(".css"))
+    .map((name) =>
+      readFileSync(join(BUILD_CLIENT_ROOT, "_astro", name), "utf8"),
+    )
+    .find((css) => /\.moment-gallery\b/.test(css));
+  assert.ok(momentPageCss, "Expected standalone Moment CSS bundle in _astro/");
+  assert.match(momentPageCss, /\.moment-lightbox\b/);
+  assert.match(momentPageCss, /\.moment-studio-dialog\b/);
+  assert.doesNotMatch(momentPageCss, /\.wl-content\b/);
+  assert.doesNotMatch(momentPageCss, /\.friend-feed\b/);
+  assert.doesNotMatch(momentPageCss, /\.not-found-page\b/);
 
   const linksPageCss = collectPageCss(join("links", "index.html"));
   assert.match(linksPageCss, /\.wl-content\b/);
@@ -234,6 +250,7 @@ test("built 404 and archive pages exclude Waline and links CSS while target page
   assert.match(linksPageCss, /\.friend-feed\b/);
   assert.match(linksPageCss, /\.lost-links-list\b/);
   assert.doesNotMatch(linksPageCss, /\.not-found-page\b/);
+  assert.doesNotMatch(linksPageCss, /\.moment-gallery\b/);
 
   const articlePageCss = collectPageCss(
     join("blog", "welcome-to-astro-star", "index.html"),
@@ -243,4 +260,5 @@ test("built 404 and archive pages exclude Waline and links CSS while target page
   assert.doesNotMatch(articlePageCss, /\.friend-feed\b/);
   assert.doesNotMatch(articlePageCss, /\.lost-links-list\b/);
   assert.doesNotMatch(articlePageCss, /\.not-found-page\b/);
+  assert.doesNotMatch(articlePageCss, /\.moment-gallery\b/);
 });
