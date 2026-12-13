@@ -4,7 +4,9 @@
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
+  contain: strict;
   --content-bg-paper: #fafafa;
+  --content-bg-ink: #12161f;
   --content-bg-grid: rgba(18, 18, 18, 0.095);
   --content-bg-grid-major: rgba(18, 18, 18, 0.16);
   --content-bg-margin: rgba(18, 18, 18, 0.22);
@@ -100,8 +102,18 @@
   box-shadow: inset 0 0.12rem 0.22rem var(--content-bg-shadow);
 }
 
+.content-bg__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
 :root[data-theme="dark"] .content-bg {
   --content-bg-paper: #030303;
+  --content-bg-ink: #f0f4fc;
   --content-bg-grid: rgba(245, 245, 245, 0.07);
   --content-bg-grid-major: rgba(245, 245, 245, 0.125);
   --content-bg-margin: rgba(245, 245, 245, 0.16);
@@ -129,5 +141,11 @@
   .content-bg__paper-edge {
     left: 0.8rem;
     right: 0.8rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .content-bg__canvas {
+    display: none !important;
   }
 }

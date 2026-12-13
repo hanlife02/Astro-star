@@ -4,53 +4,31 @@
   overflow: hidden;
   pointer-events: none;
   z-index: 0;
-  --rain: rgba(0, 0, 0, 1);
-  --rain-alpha-boost: 0;
+  contain: strict;
   background-color: #ffffff;
+  --coderain-ink: #141820;
+}
+
+.coderain__canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 html[data-theme="dark"] .coderain,
 :root[data-theme="dark"] .coderain {
-  --rain: rgba(255, 255, 255, 1);
-  --rain-alpha-boost: 0.09;
   background-color: #000000;
-}
-
-.coderain__drop {
-  position: absolute;
-  top: -20%;
-  color: var(--rain);
-  opacity: calc(var(--alpha) + var(--rain-alpha-boost));
-  font-family: var(
-    --mono,
-    ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Monaco,
-    Consolas,
-    "Liberation Mono",
-    "Courier New",
-    monospace
-  );
-  white-space: nowrap;
-  animation: rain var(--dur) linear infinite;
-  animation-delay: var(--delay);
-  will-change: transform;
-}
-
-.coderain__drop.is-bright {
-  opacity: 0.14;
-}
-
-@keyframes rain {
-  to {
-    transform: translateY(125vh);
-  }
+  --coderain-ink: #f0f4fc;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .coderain__drop {
-    animation: none;
-    display: none;
+  .coderain__canvas {
+    opacity: 0.72;
+  }
+}
+
+@media (forced-colors: active) {
+  .coderain__canvas {
+    display: none !important;
   }
 }

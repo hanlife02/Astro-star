@@ -6,35 +6,12 @@ type Props = {
   count?: number;
 };
 
-const { keywords, count = 60 } = Astro.props;
-
-const pick = <T,>(arr: readonly T[]) =>
-  arr[Math.floor(Math.random() * arr.length)];
-const rand = (min: number, max: number) => Math.random() * (max - min) + min;
-
-const drops = Array.from({ length: count }, () => {
-  const duration = rand(14, 34);
-  return {
-    text: pick(keywords),
-    left: rand(0, 100),
-    size: rand(12, 22),
-    duration,
-    delay: -rand(0, duration),
-    opacity: rand(0.03, 0.08),
-    bright: Math.random() < 0.08,
-  };
-});
+const { keywords, count = 42 } = Astro.props satisfies Props;
 ---
 
 <div class="coderain" aria-hidden="true">
-  {
-    drops.map((d) => (
-      <span
-        class={`coderain__drop ${d.bright ? "is-bright" : ""}`}
-        style={`left:${d.left}%; font-size:${d.size}px; --dur:${d.duration}s; --delay:${d.delay}s; --alpha:${d.opacity};`}
-      >
-        {d.text}
-      </span>
-    ))
-  }
+  <canvas
+    class="coderain__canvas"
+    data-keywords={JSON.stringify(keywords)}
+    data-count={count}></canvas>
 </div>
