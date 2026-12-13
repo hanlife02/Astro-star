@@ -6,11 +6,18 @@ import { parse as parseYaml } from "yaml";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CONTENT_DIR = join(ROOT, "src", "content");
 
-export const CONTENT_SECTIONS = ["blog", "note", "project", "page"] as const;
+export const CONTENT_SECTIONS = [
+  "blog",
+  "note",
+  "project",
+  "moment",
+  "page",
+] as const;
 export const REQUIRED_FIELDS_BY_SECTION = {
   blog: ["title", "description"],
   note: ["title"],
   project: ["routeSlug", "title", "description"],
+  moment: ["title", "image"],
   page: ["title"],
 } as const;
 export const VALID_PAGE_BACKGROUNDS = new Set([
@@ -18,6 +25,14 @@ export const VALID_PAGE_BACKGROUNDS = new Set([
   "code-rain",
   "constellation",
   "content",
+  "moment",
+]);
+export const VALID_MOMENT_ASPECTS = new Set([
+  "auto",
+  "landscape",
+  "portrait",
+  "square",
+  "wide",
 ]);
 
 export type Section = (typeof CONTENT_SECTIONS)[number];
@@ -106,6 +121,31 @@ export function isValidDate(value: unknown): boolean {
   return !Number.isNaN(new Date(trimmed).getTime());
 }
 
+function isValidMomentImage(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+
+  if (trimmed.startsWith("/")) {
+    return !trimmed.startsWith("//") && !trimmed.startsWith("/\\");
+  }
+
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(trimmed)) {
+    if (!/^https?:\/\//i.test(trimmed)) return false;
+    try {
+      const parsed = new URL(trimmed);
+      return (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        Boolean(parsed.hostname)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export function auditContentSource(section: Section, source: string): string[] {
   let frontmatter: Record<string, unknown>;
   try {
@@ -139,7 +179,53 @@ export function auditContentSource(section: Section, source: string): string[] {
     }
   }
 
-  for (const field of ["createdAt", "updatedAt"] as const) {
+  if (section === "moment") {
+    if (
+      frontmatter.image !== undefined &&
+      frontmatter.image !== null &&
+      !(typeof frontmatter.image === "string" && !frontmatter.image.trim()) &&
+      !isValidMomentImage(frontmatter.image)
+    ) {
+      issues.push(`invalid image: ${String(frontmatter.image)}`);
+    }
+
+    if (
+      frontmatter.aspect !== undefined &&
+      frontmatter.aspect !== null &&
+      (typeof frontmatter.aspect !== "string" ||
+        !VALID_MOMENT_ASPECTS.has(frontmatter.aspect))
+    ) {
+      issues.push(`invalid aspect: ${String(frontmatter.aspect)}`);
+    }
+
+    if (
+      frontmatter.latitude !== undefined &&
+      frontmatter.latitude !== null &&
+      (typeof frontmatter.latitude !== "number" ||
+        !Number.isFinite(frontmatter.latitude) ||
+        frontmatter.latitude < -90 ||
+        frontmatter.latitude > 90)
+    ) {
+      issues.push(`invalid latitude: ${String(frontmatter.latitude)}`);
+    }
+
+    if (
+      frontmatter.longitude !== undefined &&
+      frontmatter.longitude !== null &&
+      (typeof frontmatter.longitude !== "number" ||
+        !Number.isFinite(frontmatter.longitude) ||
+        frontmatter.longitude < -180 ||
+        frontmatter.longitude > 180)
+    ) {
+      issues.push(`invalid longitude: ${String(frontmatter.longitude)}`);
+    }
+  }
+
+  const dateFields =
+    section === "moment"
+      ? (["takenAt", "createdAt", "updatedAt"] as const)
+      : (["createdAt", "updatedAt"] as const);
+  for (const field of dateFields) {
     const value = frontmatter[field];
     if (value !== undefined && value !== null && !isValidDate(value)) {
       issues.push(`invalid ${field}: ${String(value)}`);

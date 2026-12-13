@@ -11,10 +11,11 @@ src/content/
 ├── blog/
 ├── note/
 ├── project/
+├── moment/
 └── page/
 ```
 
-`blog` is for blog posts, `note` is for notes, `project` is for projects, and `page` is for fixed pages (e.g. about, links).
+`blog` is for blog posts, `note` is for notes, `project` is for projects, `moment` is for the photo gallery, and `page` is for fixed pages (e.g. about, links).
 
 ## Content Organization
 
@@ -78,6 +79,54 @@ tags:
 | published  | Set to `false` to hide as draft               |
 | tags       | Optional list of project tags                 |
 
+## Moment Frontmatter
+
+For photo entries under `src/content/moment/` (local original photos automatically extract EXIF capture time, device, lens, ISO, 35mm focal length, EV, aperture, shutter speed, GPS coordinates, resolution, file size, format, and color profile at build time; frontmatter fields can supplement or override any item):
+
+```md
+---
+title: 'Starlight over the Ridge'
+image: './images/01-starlight-observatory.webp'
+alt: 'Midnight sky above a silhouetted mountain ridge'
+takenAt: '2026-03-18 23:42'
+location: 'Observatory Hill · Nagano'
+latitude: 35.9432
+longitude: 138.4718
+altitude: 1920
+device: 'Apple iPhone 16 Pro'
+lens: 'Main Camera — 24 mm ƒ/1.78'
+iso: 640
+focalLength: 24
+ev: -0.3
+aperture: 1.78
+shutter: '3.0'
+dimensions: '8064 × 6048'
+megapixels: 48
+format: 'ProRAW'
+fileSize: '54.6 MB'
+colorSpace: 'Display P3'
+hdr: true
+livePhoto: false
+mode: 'Night Mode'
+album: 'Night'
+featured: true
+caption: 'Clear air after midnight above the ridge line.'
+---
+```
+
+| Field                                         | Description                                                                                                                       |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| title                                         | Photo title (**required**)                                                                                                        |
+| image                                         | Local `./images/...` file, root-relative `/...` path, or `http(s)://` URL (**required**)                                          |
+| alt / caption                                 | Accessible description (`alt` falls back to `title`) and hover/lightbox caption                                                   |
+| takenAt                                       | Capture timestamp (`YYYY-MM-DD` or `YYYY-MM-DD HH:mm`), prioritized over EXIF & Git time                                          |
+| location / coordinates / latitude / longitude | Location label and GPS coordinates (`altitude` also supported)                                                                    |
+| device / camera / lens                        | Device model (e.g. `Apple iPhone 16 Pro`) and lens specification                                                                  |
+| iso / focalLength / ev / aperture / shutter   | Apple Photos 5-item exposure strip (auto-formatted as `ISO`, `mm`, `ev`, `ƒ/`, `s`)                                               |
+| megapixels / dimensions / format / fileSize   | Image specs and `colorSpace` (e.g. `48 MP`, `8064 × 6048`, `HEIF`, `Display P3`)                                                  |
+| livePhoto / hdr / raw / mode / album          | Mode & media badges (`LIVE`, `HDR`, `RAW`/`ProRAW`, `Night Mode`, album pill)                                                     |
+| featured / aspect / published                 | Featured star frame, ratio override (`auto` keeps native Masonry ratio, or `landscape`/`portrait`/`square`/`wide`), or draft flag |
+
 ## Fixed Page Frontmatter
 
 For pages under `src/content/page/` (e.g. `about.mdx`, `links.mdx`):
@@ -94,7 +143,7 @@ tocTitle: On this page
 
 - `title` is **required** (non-empty string) for `page` entries.
 - `heading`, `description`, `createdAt`, `updatedAt`, `background`, and `tocTitle` are optional.
-- `background` options: `home` (homepage ambient background), `code-rain` (code rain background), `constellation` (constellation connection background), `content` (paper-style content background).
+- `background` options: `home` (homepage ambient background), `code-rain` (code rain background), `constellation` (constellation connection background), `content` (paper-style content background), `moment` (interactive long-exposure starlight background).
 
 ## Common Fields Reference
 
@@ -112,7 +161,7 @@ tocTitle: On this page
 | published   | Set to `false` to hide as draft                             |
 | tags        | Optional list of tags used in article and tag navigation    |
 
-For `blog`, `note`, and `project`, frontmatter fields are optional at the schema level (omitted fields fall back to file path, filename, body content, or Git timestamps), while `page` entries require `title`. To keep metadata clean, `pnpm audit:content` checks for recommended fields (`title` and `description` for `blog`, `title` for `note`, and `routeSlug`, `title`, and `description` for `project`).
+For `blog`, `note`, and `project`, frontmatter fields are optional at the schema level (omitted fields fall back to file path, filename, body content, or Git timestamps), while `moment` entries require `title` and `image`, and `page` entries require `title`. To keep metadata clean, `pnpm audit:content` checks for required and recommended fields (`title` and `description` for `blog`, `title` for `note`, `routeSlug`, `title`, and `description` for `project`, and `title` and `image` for `moment`).
 
 ## Special Syntax Rendering
 

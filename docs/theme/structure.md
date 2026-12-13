@@ -15,7 +15,7 @@ A clear structure saves you time getting oriented.
 ├── src/
 │   ├── components/         # Reusable components
 │   ├── config/             # Site, social links, friend links, and search configs
-│   ├── content/            # blog / note / project / page content collections
+│   ├── content/            # blog / note / project / moment / page content collections
 │   ├── layouts/            # Page layouts
 │   ├── pages/              # Route pages and APIs
 │   ├── scripts/            # Client-side interaction scripts
@@ -35,4 +35,5 @@ A clear structure saves you time getting oriented.
 | `/blog`    | Blog        |
 | `/note`    | Notes       |
 | `/project` | Projects    |
+| `/moment`  | Moment      |
 | `/links`   | Friends     |

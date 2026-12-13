@@ -82,6 +82,7 @@ test("content docs list valid page background enums and ./images/ article image 
       "`code-rain`",
       "`constellation`",
       "`content`",
+      "`moment`",
     ]) {
       assert.ok(doc.includes(bg), `${label} should list ${bg} background`);
     }
@@ -127,6 +128,7 @@ test("deploy docs separate Repository Variables from Secrets and document subscr
       "SUBSCRIPTIONS_SMTP_PASSWORD",
       "SUBSCRIPTIONS_TELEGRAM_BOT_TOKEN",
       "SUBSCRIPTIONS_TELEGRAM_WEBHOOK_SECRET",
+      "MOMENT_ADMIN_SECRET",
     ]) {
       assert.ok(
         secretsPortion.includes(`\`${secretName}\``),
@@ -146,6 +148,7 @@ test("deploy docs separate Repository Variables from Secrets and document subscr
       "SUBSCRIPTIONS_SMTP_PORT",
       "SUBSCRIPTIONS_SMTP_FROM",
       "SUBSCRIPTIONS_TELEGRAM_BOT_USERNAME",
+      "MOMENT_DATA_DIR",
     ]) {
       assert.equal(
         secretsPortion.includes(`| \`${variableName}\``),
@@ -265,5 +268,52 @@ test("README badges match package.json versions, agent rules are unified, and ob
     await assert.rejects(access(new URL(removedScreenshot, repositoryRoot)), {
       code: "ENOENT",
     });
+  }
+});
+
+test("bilingual docs and repository guides document the Moment route and moment collection", async () => {
+  const [
+    enStructure,
+    zhStructure,
+    enContent,
+    zhContent,
+    enReadme,
+    zhReadme,
+    contributing,
+  ] = await Promise.all([
+    readRepoFile("docs/theme/structure.md"),
+    readRepoFile("docs/zh/theme/structure.md"),
+    readRepoFile("docs/creation/content.md"),
+    readRepoFile("docs/zh/creation/content.md"),
+    readRepoFile("README.md"),
+    readRepoFile("README-zh-CN.md"),
+    readRepoFile("CONTRIBUTING.md"),
+  ]);
+
+  for (const [label, doc] of [
+    ["docs/theme/structure.md", enStructure],
+    ["docs/zh/theme/structure.md", zhStructure],
+    ["README.md", enReadme],
+    ["README-zh-CN.md", zhReadme],
+    ["CONTRIBUTING.md", contributing],
+  ]) {
+    assert.match(doc, /`\/moment`/, `${label} should list the /moment route`);
+    assert.match(
+      doc,
+      /\bmoment\b/,
+      `${label} should mention the moment collection`,
+    );
+  }
+
+  for (const [label, doc] of [
+    ["docs/creation/content.md", enContent],
+    ["docs/zh/creation/content.md", zhContent],
+  ]) {
+    assert.match(
+      doc,
+      /├── moment\//,
+      `${label} should include moment/ in content directory tree`,
+    );
+    assert.match(doc, /\btakenAt\b/, `${label} should document takenAt`);
   }
 });

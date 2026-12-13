@@ -1,0 +1,232 @@
+---
+import { Image } from "astro:assets";
+import type { MomentItem } from "../../utils/moment";
+
+interface Props {
+  item: MomentItem;
+  eager?: boolean;
+  single?: boolean;
+}
+
+const { item, eager = false, single = false } = Astro.props as Props;
+const cardSizes = single
+  ? "(max-width: 48rem) 94vw, 46rem"
+  : "(max-width: 44rem) 94vw, (max-width: 82rem) 31vw, 25rem";
+const cardStyle = [
+  `--moment-order: ${item.orderIndex}`,
+  `--moment-aspect: ${item.displayRatio}`,
+  item.maxRenderWidth ? `--moment-max-img-w: ${item.maxRenderWidth}px` : "",
+]
+  .filter(Boolean)
+  .join("; ");
+
+const exposureItems = [
+  item.iso,
+  item.focalLength,
+  item.ev,
+  item.aperture,
+  item.shutter,
+].filter(Boolean);
+
+const imageSpecItems = [
+  item.megapixels,
+  item.dimensions,
+  item.format,
+  item.colorSpace,
+  item.fileSize,
+].filter(Boolean);
+
+const locationLabel = item.location || item.coordinates;
+const cameraSummary = [item.device, item.lens].filter(Boolean).join(" · ");
+
+const lightboxPayload = JSON.stringify({
+  id: item.id,
+  removable: Boolean(item.removable),
+  title: item.title,
+  caption: item.caption,
+  dateIso: item.dateIso,
+  timestamp: item.displayTimestamp,
+  location: item.location,
+  coordinates: item.coordinates,
+  altitude: item.altitude,
+  device: item.device,
+  lens: item.lens,
+  iso: item.iso,
+  focalLength: item.focalLength,
+  ev: item.ev,
+  aperture: item.aperture,
+  shutter: item.shutter,
+  megapixels: item.megapixels,
+  dimensions: item.dimensions,
+  format: item.format,
+  fileSize: item.fileSize,
+  colorSpace: item.colorSpace,
+  badges: item.badges,
+  album: item.album,
+  featured: item.featured,
+});
+---
+
+<figure
+  class:list={[
+    "moment-card",
+    item.featured && "moment-card--featured",
+    `moment-card--${item.aspect}`,
+    item.isTallClamped && "moment-card--tall-clamped",
+    Boolean(item.maxRenderWidth) && "moment-card--matte",
+  ]}
+  style={cardStyle}
+  data-moment-card
+  data-moment-order={String(item.orderIndex)}
+  data-moment-auto-ratio={!item.hasIntrinsicRatio ? "true" : undefined}
+>
+  <button
+    type="button"
+    class="moment-card-trigger"
+    data-moment-open
+    data-moment-order={String(item.orderIndex)}
+    data-moment-full-src={item.fullSrc}
+    data-moment-title={item.title}
+    data-moment-meta={lightboxPayload}
+    aria-label={`View photo: ${item.title}`}
+  >
+    <span class="moment-card-aperture">
+      {
+        typeof item.image !== "string" ? (
+          <Image
+            src={item.image}
+            alt={item.alt}
+            widths={[480, 720, 960, 1280, 1600]}
+            sizes={cardSizes}
+            loading={eager ? "eager" : "lazy"}
+            decoding="async"
+            fetchpriority={eager ? "high" : undefined}
+            class="moment-card-image"
+          />
+        ) : (
+          <img
+            src={item.image}
+            srcset={item.srcSet || undefined}
+            sizes={item.srcSet ? cardSizes : undefined}
+            width={item.width || undefined}
+            height={item.height || undefined}
+            alt={item.alt}
+            loading={eager ? "eager" : "lazy"}
+            decoding="async"
+            fetchpriority={eager ? "high" : undefined}
+            class="moment-card-image"
+          />
+        )
+      }
+
+      <span class="moment-card-overlay" aria-hidden="true">
+        {
+          (item.displayTimestamp ||
+            item.badges.length > 0 ||
+            item.album ||
+            locationLabel) && (
+            <span class="moment-overlay-top">
+              <span class="moment-overlay-time-group">
+                {item.displayTimestamp &&
+                  (item.dateIso ? (
+                    <time class="moment-overlay-time" datetime={item.dateIso}>
+                      {item.displayTimestamp}
+                    </time>
+                  ) : (
+                    <span class="moment-overlay-time">
+                      {item.displayTimestamp}
+                    </span>
+                  ))}
+                {item.badges.map((badge) => (
+                  <span class="moment-badge">{badge}</span>
+                ))}
+                {item.album && (
+                  <span class="moment-badge moment-badge--subtle">
+                    {item.album}
+                  </span>
+                )}
+              </span>
+
+              {locationLabel && (
+                <span class="moment-overlay-place">
+                  <svg
+                    class="moment-overlay-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  <span class="moment-overlay-place-text">{locationLabel}</span>
+                </span>
+              )}
+            </span>
+          )
+        }
+
+        <span class="moment-overlay-bottom">
+          <span class="moment-overlay-heading">
+            <span class="moment-overlay-title">{item.title}</span>
+            {
+              item.caption && (
+                <span class="moment-overlay-caption">{item.caption}</span>
+              )
+            }
+          </span>
+
+          {
+            cameraSummary && (
+              <span class="moment-overlay-camera">
+                <svg
+                  class="moment-overlay-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.85"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                  <circle cx="12" cy="13" r="3" />
+                </svg>
+                <span>{cameraSummary}</span>
+              </span>
+            )
+          }
+
+          {
+            exposureItems.length > 0 && (
+              <span class="moment-overlay-strip">
+                {exposureItems.map((spec) => (
+                  <span class="moment-overlay-chip">{spec}</span>
+                ))}
+              </span>
+            )
+          }
+
+          {
+            imageSpecItems.length > 0 && (
+              <span class="moment-overlay-file-specs">
+                {imageSpecItems.join(" · ")}
+                {item.location && item.coordinates
+                  ? ` · ${item.coordinates}`
+                  : ""}
+                {item.altitude ? ` · ${item.altitude}` : ""}
+              </span>
+            )
+          }
+        </span>
+      </span>
+
+      <span class="moment-card-corner moment-card-corner--tl" aria-hidden="true"
+      ></span>
+      <span class="moment-card-corner moment-card-corner--br" aria-hidden="true"
+      ></span>
+    </span>
+  </button>
+  {item.featured && <span class="moment-card-star" aria-hidden="true" />}
+</figure>

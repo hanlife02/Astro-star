@@ -14,6 +14,7 @@ interface Props {
   backAriaLabel?: string;
   backHref?: string;
   backLabel?: string;
+  background?: "home" | "code-rain" | "constellation" | "content" | "moment";
   title?: string;
   description?: string;
   canonicalUrl?: string;
@@ -25,6 +26,7 @@ interface Props {
   tocClass?: string;
   contentAriaLabel: string;
   tocAriaLabel: string;
+  tocTitle?: string;
   tocItems: TocItem[];
   tocEmptyText?: string;
   enableDocumentNavigation?: boolean;
@@ -37,6 +39,7 @@ const {
   backAriaLabel,
   backHref,
   backLabel,
+  background,
   title,
   description,
   canonicalUrl,
@@ -48,6 +51,7 @@ const {
   tocClass = "content-toc",
   contentAriaLabel,
   tocAriaLabel,
+  tocTitle,
   tocItems,
   tocEmptyText,
   enableDocumentNavigation = false,
@@ -62,6 +66,7 @@ const {
   backHref={backHref}
   backLabel={backLabel}
   variant="default"
+  background={background}
   title={title}
   description={description}
   canonicalUrl={canonicalUrl}
@@ -90,6 +95,7 @@ const {
     ) : (
       <TocPanel
         slot="toc"
+        title={tocTitle}
         items={tocItems}
         emptyText={tocEmptyText}
         showProgress={showTocProgress}

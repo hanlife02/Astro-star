@@ -44,7 +44,7 @@ English · [简体中文](./README-zh-CN.md)
 ├── src/
 │   ├── components/         # Reusable components
 │   ├── config/             # Site, social links, friend links, and search config
-│   ├── content/            # blog / note / project / page content collections
+│   ├── content/            # blog / note / project / moment / page content collections
 │   ├── layouts/            # Page layouts
 │   ├── pages/              # Routes and API endpoints
 │   ├── scripts/            # Browser-side interaction scripts
@@ -64,6 +64,7 @@ Top-level routes:
 | `/blog`    | Blog         |
 | `/note`    | Notes        |
 | `/project` | Projects     |
+| `/moment`  | Moment       |
 | `/links`   | Friend links |
 
 ## Introduction and Deployment
