@@ -62,6 +62,14 @@ const HOME_SHELL_PAGE_MODULES = [
     },
   },
   {
+    name: "article-outdated",
+    selector: "[data-article-outdated-notice]",
+    load: async () => {
+      const module = await import("./home-shell-article-outdated");
+      return { initialize: module.initHomeShellArticleOutdated };
+    },
+  },
+  {
     name: "article-actions",
     selector: "[data-article-actions]",
     load: async () => {

@@ -40,6 +40,43 @@ html:lang(zh-CN) .content-page--article {
   text-stroke: 1px var(--line);
 }
 
+.content-page-body .article-content-outdated-notice {
+  --article-outdated-fg: #3b5875;
+  --article-outdated-border: rgba(59, 88, 117, 0.18);
+  --article-outdated-bg: rgba(59, 88, 117, 0.06);
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.24rem 0 0.18rem;
+  padding: 0.54rem 0.84rem 0.36rem;
+  border: 1px solid var(--article-outdated-border);
+  border-radius: var(--radius-sm);
+  background: var(--article-outdated-bg);
+  color: var(--article-outdated-fg);
+  font-size: var(--type-sm);
+  line-height: 1.4;
+  letter-spacing: 0.015em;
+  text-align: start;
+  text-indent: 0;
+}
+
+:root[data-theme="dark"] .content-page-body .article-content-outdated-notice {
+  --article-outdated-fg: #a6bdd7;
+  --article-outdated-border: rgba(148, 182, 222, 0.2);
+  --article-outdated-bg: rgba(132, 168, 212, 0.085);
+}
+
+.article-content-outdated-text {
+  display: block;
+  min-width: 0;
+}
+
+.content-page-body .article-content-outdated-notice[hidden] {
+  display: none;
+}
+
 .content-page-body .article-content-description {
   margin: 0;
   color: color-mix(in srgb, var(--line) 78%, transparent);

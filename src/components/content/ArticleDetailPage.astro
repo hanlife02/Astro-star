@@ -6,6 +6,10 @@ import WalineComments from "./WalineComments.astro";
 import Icon from "../ui/Icon.astro";
 import GithubIcon from "../ui/icons/GithubIcon.astro";
 import { ArrowLeft, ArrowRight, BookOpen } from "lucide-static";
+import {
+  ARTICLE_OUTDATED_NOTICE_TEXT,
+  isArticleOutdated,
+} from "../../utils/article-outdated";
 import type { ContentTag } from "../../utils/content-tags";
 
 interface TocHeading {
@@ -75,6 +79,8 @@ const {
 
 const pageTitle = siteName ? `${title} - ${siteName}` : title;
 const visibleDescription = contentDescription.trim();
+const lastUpdatedIso = updatedAtIso.trim() || createdAtIso.trim();
+const isOutdated = isArticleOutdated(lastUpdatedIso);
 const sectionLabels: Record<string, string> = {
   blog: "Blog",
   note: "Note",
@@ -191,6 +197,20 @@ const projectLinks = [
   </Fragment>
   <header slot="before-content" class="article-content-header">
     <h1 class="article-content-title">{title}</h1>
+    {
+      lastUpdatedIso && (
+        <p
+          class="article-content-outdated-notice"
+          data-article-outdated-notice
+          data-last-updated={lastUpdatedIso}
+          hidden={!isOutdated}
+        >
+          <span class="article-content-outdated-text">
+            {ARTICLE_OUTDATED_NOTICE_TEXT}
+          </span>
+        </p>
+      )
+    }
     {
       visibleDescription && (
         <p class="article-content-description">{visibleDescription}</p>
