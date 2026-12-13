@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  cleanupHomeShellCodeRainBackground,
+  initHomeShellCodeRainBackground,
+} from "../src/scripts/home-shell-code-rain-background.ts";
+import {
   cleanupHomeShellConstellationBackground,
   initHomeShellConstellationBackground,
 } from "../src/scripts/home-shell-constellation-background.ts";
+import {
+  cleanupHomeShellContentBackground,
+  initHomeShellContentBackground,
+} from "../src/scripts/home-shell-content-background.ts";
+import {
+  cleanupHomeShellHomeBackground,
+  initHomeShellHomeBackground,
+} from "../src/scripts/home-shell-home-background.ts";
 import {
   cleanupHomeShellContentVideo,
   initHomeShellContentVideo,
@@ -715,4 +727,263 @@ test("constellation background bounds particle velocity under sustained pointer 
   env.reducedMedia.matches = false;
   env.reducedMedia.dispatchEvent(new Event("change"));
   assert.equal(env.frames.size, 1);
+});
+
+function createSimpleCanvasEnv(
+  t,
+  { selector, dataset = {}, reduced = false, cssProps = {}, onCleanup },
+) {
+  let clearCount = 0;
+  let rectReads = 0;
+  let fillTextCalls = 0;
+  let drawImageCalls = 0;
+  const fillStyles = [];
+  const strokeStyles = [];
+
+  const makeGradient = () => ({ addColorStop() {} });
+
+  const ctx = {
+    globalAlpha: 1,
+    font: "",
+    textBaseline: "alphabetic",
+    lineWidth: 1,
+    lineCap: "butt",
+    lineJoin: "miter",
+    set fillStyle(value) {
+      if (typeof value === "string") fillStyles.push(value);
+    },
+    set strokeStyle(value) {
+      if (typeof value === "string") strokeStyles.push(value);
+    },
+    setTransform() {},
+    save() {},
+    restore() {},
+    translate() {},
+    scale() {},
+    rotate() {},
+    clearRect() {
+      clearCount += 1;
+    },
+    fillRect() {},
+    fillText() {
+      fillTextCalls += 1;
+    },
+    measureText(text) {
+      return { width: text.length * 8 };
+    },
+    drawImage() {
+      drawImageCalls += 1;
+    },
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    arc() {},
+    closePath() {},
+    fill() {},
+    stroke() {},
+    createRadialGradient: makeGradient,
+    createLinearGradient: makeGradient,
+  };
+
+  class FakeCanvasElement extends EventTarget {
+    width = 0;
+    height = 0;
+    parentElement = null;
+    dataset = { ...dataset };
+    getContext(type) {
+      return type === "2d" ? ctx : null;
+    }
+    getBoundingClientRect() {
+      rectReads += 1;
+      return { left: 0, top: 0, width: 640, height: 400 };
+    }
+  }
+
+  const canvas = new FakeCanvasElement();
+  const root = { dataset: { theme: "light" } };
+  const reducedMedia = Object.assign(new EventTarget(), { matches: reduced });
+  const observers = [];
+
+  class FakeMutationObserver {
+    constructor(callback) {
+      this.callback = callback;
+      observers.push(this);
+    }
+    observe() {}
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+
+  const frames = new Map();
+  let nextRaf = 0;
+  const requestFrame = (cb) => {
+    const id = ++nextRaf;
+    frames.set(id, cb);
+    return id;
+  };
+  const cancelFrame = (id) => {
+    frames.delete(id);
+  };
+
+  const browser = Object.assign(new EventTarget(), { devicePixelRatio: 1 });
+  const doc = Object.assign(new EventTarget(), {
+    visibilityState: "visible",
+    documentElement: root,
+    createElement: (tag) => (tag === "canvas" ? new FakeCanvasElement() : null),
+    querySelector: (sel) => (sel === selector ? canvas : null),
+  });
+
+  installGlobals(
+    t,
+    {
+      window: browser,
+      document: doc,
+      HTMLCanvasElement: FakeCanvasElement,
+      MutationObserver: FakeMutationObserver,
+      matchMedia: () => reducedMedia,
+      getComputedStyle: () => ({
+        getPropertyValue(prop) {
+          const val = cssProps[prop];
+          return typeof val === "function"
+            ? val(root.dataset.theme)
+            : (val ?? "");
+        },
+      }),
+      requestAnimationFrame: requestFrame,
+      cancelAnimationFrame: cancelFrame,
+    },
+    onCleanup,
+  );
+
+  let now = 16.667;
+  const stepFrame = () => {
+    now += 16.667;
+    const callbacks = [...frames.values()];
+    frames.clear();
+    callbacks.forEach((cb) => cb(now));
+  };
+
+  return {
+    browser,
+    doc,
+    root,
+    reducedMedia,
+    observers,
+    frames,
+    fillStyles,
+    strokeStyles,
+    stepFrame,
+    getClearCount: () => clearCount,
+    getRectReads: () => rectReads,
+    getFillTextCalls: () => fillTextCalls,
+    getDrawImageCalls: () => drawImageCalls,
+  };
+}
+
+test("home snow background caches sprites, avoids pointermove reflow, and cleans up cleanly", (t) => {
+  const env = createSimpleCanvasEnv(t, {
+    selector: ".snow-bg__canvas",
+    reduced: false,
+    cssProps: {
+      "--snow-ink": (theme) => (theme === "dark" ? "#ffffff" : "#646b77"),
+      "--snow-alpha-scale": () => "0.72",
+    },
+    onCleanup: () => cleanupHomeShellHomeBackground(),
+  });
+
+  initHomeShellHomeBackground();
+  assert.equal(env.frames.size, 1);
+  assert.equal(env.getRectReads(), 1);
+
+  for (let i = 0; i < 12; i++) {
+    env.browser.dispatchEvent(
+      Object.assign(new Event("pointermove"), {
+        clientX: 120 + i * 5,
+        clientY: 90 + i * 3,
+      }),
+    );
+  }
+  assert.equal(env.getRectReads(), 1);
+
+  env.stepFrame();
+  assert.ok(env.getDrawImageCalls() >= 32);
+
+  env.reducedMedia.matches = true;
+  env.reducedMedia.dispatchEvent(new Event("change"));
+  assert.equal(env.frames.size, 0);
+
+  cleanupHomeShellHomeBackground();
+  assert.equal(env.observers[0].disconnected, true);
+});
+
+test("code-rain background paints keywords, handles reduced motion theme repaint, and cleans up", (t) => {
+  const env = createSimpleCanvasEnv(t, {
+    selector: ".coderain__canvas",
+    dataset: {
+      keywords: JSON.stringify(["Astro", "TypeScript", "MDX"]),
+      count: "24",
+    },
+    reduced: true,
+    cssProps: {
+      "--coderain-ink": (theme) => (theme === "dark" ? "#f0f4fc" : "#141820"),
+    },
+    onCleanup: () => cleanupHomeShellCodeRainBackground(),
+  });
+
+  initHomeShellCodeRainBackground();
+  assert.equal(env.frames.size, 0);
+  assert.ok(env.getFillTextCalls() >= 20);
+  assert.ok(env.fillStyles.at(-1)?.startsWith("rgba(20, 24, 32,"));
+
+  env.root.dataset.theme = "dark";
+  env.observers[0].callback([]);
+  assert.ok(env.fillStyles.at(-1)?.startsWith("rgba(240, 244, 252,"));
+
+  cleanupHomeShellCodeRainBackground();
+  assert.equal(env.observers[0].disconnected, true);
+});
+
+test("content background stays asleep at 0 RAF when idle, wakes on pointermove, and auto-sleeps after settling", (t) => {
+  const env = createSimpleCanvasEnv(t, {
+    selector: ".content-bg__canvas",
+    reduced: false,
+    cssProps: {
+      "--content-bg-ink": (theme) => (theme === "dark" ? "#f0f4fc" : "#12161f"),
+      "--content-bg-grid-size": () => "24px",
+      "--content-bg-grid-major-size": () => "120px",
+    },
+    onCleanup: () => cleanupHomeShellContentBackground(),
+  });
+
+  initHomeShellContentBackground();
+  // Starts completely asleep (0% CPU) until cursor interacts
+  assert.equal(env.frames.size, 0);
+  assert.equal(env.getClearCount(), 0);
+
+  env.browser.dispatchEvent(
+    Object.assign(new Event("pointermove"), {
+      clientX: 180,
+      clientY: 140,
+    }),
+  );
+  assert.equal(env.frames.size, 1);
+
+  env.stepFrame();
+  assert.equal(env.getClearCount(), 1);
+  assert.equal(env.getRectReads(), 1);
+
+  // After pointer stops moving, settles and auto-sleeps back to 0 active RAF frames
+  for (let i = 0; i < 160; i++) {
+    if (env.frames.size === 0) break;
+    env.stepFrame();
+  }
+  assert.equal(
+    env.frames.size,
+    0,
+    "expected content background RAF to auto-sleep after cursor becomes idle",
+  );
+
+  cleanupHomeShellContentBackground();
+  assert.equal(env.observers[0].disconnected, true);
 });

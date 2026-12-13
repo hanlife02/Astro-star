@@ -6,11 +6,21 @@ type ConstellationParticle = {
   baseSpeed: number;
   r: number;
   tw: number;
+  lit: number;
+  major: boolean;
 };
 
 type ConstellationInk = {
   fg: { r: number; g: number; b: number };
   muted: { r: number; g: number; b: number };
+  isDark: boolean;
+};
+
+type HoveredCardBounds = {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
 };
 
 type HomeShellConstellationWindow = Window & {
@@ -18,6 +28,7 @@ type HomeShellConstellationWindow = Window & {
 };
 
 const CONSTELLATION_CANVAS_SELECTOR = ".constellation-bg__canvas";
+const FRIEND_CARD_SELECTOR = "[data-friend-link-card]";
 const REDUCED_MOTION_MEDIA_QUERY = "(prefers-reduced-motion: reduce)";
 
 const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n));
@@ -57,15 +68,16 @@ const hexToRgb = (value: string) => {
 };
 
 const resolveInk = (): ConstellationInk => {
+  const isDark = document.documentElement.dataset.theme === "dark";
   const root = getComputedStyle(document.documentElement);
   const fg = hexToRgb(root.getPropertyValue("--fg")) ?? {
-    r: 17,
-    g: 17,
-    b: 17,
+    r: isDark ? 255 : 17,
+    g: isDark ? 255 : 17,
+    b: isDark ? 255 : 17,
   };
   const muted = hexToRgb(root.getPropertyValue("--muted")) ?? fg;
 
-  return { fg, muted };
+  return { fg, muted, isDark };
 };
 
 export function cleanupHomeShellConstellationBackground() {
@@ -102,7 +114,24 @@ export function initHomeShellConstellationBackground() {
     particles: ConstellationParticle[];
     raf: number;
     t: number;
-    pointer: { x: number; y: number; active: boolean };
+    lastTimestamp: number;
+    pointer: {
+      x: number;
+      y: number;
+      tx: number;
+      ty: number;
+      active: boolean;
+      presence: number;
+    };
+    hoveredCard: Element | null;
+    cachedCardBounds: HoveredCardBounds | null;
+    cardFocus: {
+      cx: number;
+      cy: number;
+      rx: number;
+      ry: number;
+      strength: number;
+    };
   } = {
     w: 0,
     h: 0,
@@ -111,12 +140,24 @@ export function initHomeShellConstellationBackground() {
     particles: [],
     raf: 0,
     t: 0,
-    pointer: { x: -1, y: -1, active: false },
+    lastTimestamp: 0,
+    pointer: {
+      x: -1,
+      y: -1,
+      tx: -1,
+      ty: -1,
+      active: false,
+      presence: 0,
+    },
+    hoveredCard: null,
+    cachedCardBounds: null,
+    cardFocus: { cx: 0, cy: 0, rx: 0, ry: 0, strength: 0 },
   };
 
-  const makeParticle = (): ConstellationParticle => {
+  const makeParticle = (index: number): ConstellationParticle => {
     const angle = Math.random() * Math.PI * 2;
     const baseSpeed = (0.35 + Math.random() * 0.75) * speed;
+    const major = index % 5 === 0;
 
     return {
       x: Math.random() * state.w,
@@ -124,8 +165,31 @@ export function initHomeShellConstellationBackground() {
       vx: Math.cos(angle) * baseSpeed,
       vy: Math.sin(angle) * baseSpeed,
       baseSpeed,
-      r: 1.8 + Math.random() * 1.6,
+      r: major ? 3.2 + Math.random() * 1.4 : 1.9 + Math.random() * 1.4,
       tw: Math.random() * Math.PI * 2,
+      lit: 0,
+      major,
+    };
+  };
+
+  const refreshHoveredCardBounds = () => {
+    if (
+      !state.hoveredCard ||
+      typeof state.hoveredCard.getBoundingClientRect !== "function"
+    ) {
+      state.cachedCardBounds = null;
+      return;
+    }
+    const rect = state.hoveredCard.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      state.cachedCardBounds = null;
+      return;
+    }
+    state.cachedCardBounds = {
+      cx: rect.left - state.rectLeft + rect.width * 0.5,
+      cy: rect.top - state.rectTop + rect.height * 0.5,
+      rx: rect.width * 0.5 + 20,
+      ry: rect.height * 0.5 + 20,
     };
   };
 
@@ -141,24 +205,74 @@ export function initHomeShellConstellationBackground() {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
     const baseCount = Math.floor((state.w * state.h) / 16000);
-    const count = clamp(Math.floor(baseCount * density), 40, 140);
-    while (state.particles.length < count) state.particles.push(makeParticle());
-    while (state.particles.length > count) state.particles.pop();
+    const count = clamp(Math.floor(baseCount * density), 40, 128);
+    while (state.particles.length < count) {
+      state.particles.push(makeParticle(state.particles.length));
+    }
+    while (state.particles.length > count) {
+      state.particles.pop();
+    }
+
+    if (state.hoveredCard) {
+      refreshHoveredCardBounds();
+    }
   };
 
-  const draw = () => {
+  const draw = (dtScale = 1) => {
     ctx.clearRect(0, 0, state.w, state.h);
 
     const maxD = maxDistance;
     const maxD2 = maxD * maxD;
-    const { fg, muted } = ink;
+    const cursorLinkMax = maxD * 1.15;
+    const cursorLinkMax2 = cursorLinkMax * cursorLinkMax;
+    const { fg, muted, isDark } = ink;
 
     if (!prefersReduced) {
-      state.t += 1;
+      state.t += dtScale;
+
+      if (state.pointer.active) {
+        if (state.pointer.x < 0) {
+          state.pointer.x = state.pointer.tx;
+          state.pointer.y = state.pointer.ty;
+        }
+        const pLerp = 1 - Math.pow(1 - 0.22, dtScale);
+        state.pointer.x += (state.pointer.tx - state.pointer.x) * pLerp;
+        state.pointer.y += (state.pointer.ty - state.pointer.y) * pLerp;
+        state.pointer.presence +=
+          (1 - state.pointer.presence) * (1 - Math.pow(1 - 0.14, dtScale));
+      } else {
+        state.pointer.presence +=
+          (0 - state.pointer.presence) * (1 - Math.pow(1 - 0.08, dtScale));
+      }
+
+      if (state.cachedCardBounds) {
+        const b = state.cachedCardBounds;
+        const cLerp = 1 - Math.pow(1 - 0.18, dtScale);
+        if (state.cardFocus.strength < 0.02) {
+          state.cardFocus.cx = b.cx;
+          state.cardFocus.cy = b.cy;
+          state.cardFocus.rx = b.rx;
+          state.cardFocus.ry = b.ry;
+        } else {
+          state.cardFocus.cx += (b.cx - state.cardFocus.cx) * cLerp;
+          state.cardFocus.cy += (b.cy - state.cardFocus.cy) * cLerp;
+          state.cardFocus.rx += (b.rx - state.cardFocus.rx) * cLerp;
+          state.cardFocus.ry += (b.ry - state.cardFocus.ry) * cLerp;
+        }
+        state.cardFocus.strength +=
+          (1 - state.cardFocus.strength) * (1 - Math.pow(1 - 0.12, dtScale));
+      } else {
+        state.cardFocus.strength +=
+          (0 - state.cardFocus.strength) * (1 - Math.pow(1 - 0.08, dtScale));
+      }
+
+      const litLerp = 1 - Math.pow(1 - 0.14, dtScale);
+      const dampFactor = Math.pow(0.985, dtScale);
+      const maxSpeed = Math.max(speed * 2.5, 0);
 
       for (const p of state.particles) {
-        p.x += p.vx;
-        p.y += p.vy;
+        p.x += p.vx * dtScale;
+        p.y += p.vy * dtScale;
 
         if (p.x < 0) {
           p.x = 0;
@@ -175,28 +289,45 @@ export function initHomeShellConstellationBackground() {
           p.y = state.h;
           p.vy *= -1;
         }
-      }
 
-      if (state.pointer.active) {
-        for (const p of state.particles) {
+        let targetLit = 0;
+        if (state.pointer.active) {
           const dx = state.pointer.x - p.x;
           const dy = state.pointer.y - p.y;
           const d2 = dx * dx + dy * dy;
-          if (d2 > maxD2) continue;
-
-          const force = (1 - Math.sqrt(d2) / maxD) * 0.018;
-          p.vx += dx * force * 0.0009;
-          p.vy += dy * force * 0.0009;
+          if (d2 <= maxD2) {
+            const d = Math.sqrt(d2);
+            const proximity = 1 - d / maxD;
+            const force = proximity * 0.018;
+            p.vx += dx * force * 0.0009 * dtScale;
+            p.vy += dy * force * 0.0009 * dtScale;
+            targetLit = Math.max(targetLit, proximity * state.pointer.presence);
+          }
         }
-      }
 
-      const maxSpeed = Math.max(speed * 2.5, 0);
-      for (const p of state.particles) {
+        if (state.cardFocus.strength > 0.02) {
+          const ndx =
+            (p.x - state.cardFocus.cx) / Math.max(1, state.cardFocus.rx * 1.4);
+          const ndy =
+            (p.y - state.cardFocus.cy) / Math.max(1, state.cardFocus.ry * 1.4);
+          const nd = Math.hypot(ndx, ndy);
+          if (nd > 0.52 && nd < 1.42) {
+            targetLit = Math.max(
+              targetLit,
+              (1 - Math.abs(nd - 0.96) / 0.46) *
+                0.92 *
+                state.cardFocus.strength,
+            );
+          }
+        }
+
+        p.lit += (targetLit - p.lit) * litLerp;
+
         const currentSpeed = Math.hypot(p.vx, p.vy);
         const limit = Math.max(p.baseSpeed * 2.5, maxSpeed);
         if (currentSpeed > 1e-5) {
           const capped = Math.min(currentSpeed, limit);
-          const nextSpeed = p.baseSpeed + (capped - p.baseSpeed) * 0.985;
+          const nextSpeed = p.baseSpeed + (capped - p.baseSpeed) * dampFactor;
           const ratio = nextSpeed / currentSpeed;
           p.vx *= ratio;
           p.vy *= ratio;
@@ -207,7 +338,8 @@ export function initHomeShellConstellationBackground() {
       }
     }
 
-    ctx.lineWidth = 1;
+    // Star-to-star constellation chords
+    ctx.lineWidth = 0.9;
     for (let i = 0; i < state.particles.length; i++) {
       const a = state.particles[i];
 
@@ -219,8 +351,9 @@ export function initHomeShellConstellationBackground() {
         if (d2 > maxD2) continue;
 
         const d = Math.sqrt(d2);
-        const alpha = (1 - d / maxD) * 0.35;
-        ctx.strokeStyle = `rgba(${muted.r}, ${muted.g}, ${muted.b}, ${alpha})`;
+        const litBoost = Math.max(a.lit, b.lit) * 0.28;
+        const alpha = (1 - d / maxD) * (0.32 + litBoost);
+        ctx.strokeStyle = `rgba(${muted.r}, ${muted.g}, ${muted.b}, ${clamp(alpha, 0, 0.72)})`;
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
@@ -228,13 +361,88 @@ export function initHomeShellConstellationBackground() {
       }
     }
 
+    // Cursor Star-Bridge: cursor acts as a luminous constellation node weaving chords to nearby stars
+    if (!prefersReduced && state.pointer.presence > 0.03) {
+      const px = state.pointer.x;
+      const py = state.pointer.y;
+      ctx.lineWidth = 1;
+      for (const p of state.particles) {
+        const dx = p.x - px;
+        const dy = p.y - py;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > cursorLinkMax2) continue;
+
+        const d = Math.sqrt(d2);
+        const fade = (1 - d / cursorLinkMax) * state.pointer.presence;
+        if (typeof ctx.createLinearGradient === "function") {
+          const grad = ctx.createLinearGradient(px, py, p.x, p.y);
+          grad.addColorStop(
+            0,
+            `rgba(${fg.r}, ${fg.g}, ${fg.b}, ${fade * (isDark ? 0.52 : 0.42)})`,
+          );
+          grad.addColorStop(
+            1,
+            `rgba(${muted.r}, ${muted.g}, ${muted.b}, ${fade * (isDark ? 0.16 : 0.14)})`,
+          );
+          ctx.strokeStyle = grad;
+        } else {
+          ctx.strokeStyle = `rgba(${muted.r}, ${muted.g}, ${muted.b}, ${fade * 0.34})`;
+        }
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+      }
+
+      // Soft optical ring around cursor node (uses arc so particle polygon count stays exact)
+      if (typeof ctx.arc === "function") {
+        if (typeof ctx.createRadialGradient === "function") {
+          const halo = ctx.createRadialGradient(px, py, 0, px, py, 16);
+          halo.addColorStop(
+            0,
+            `rgba(${fg.r}, ${fg.g}, ${fg.b}, ${state.pointer.presence * (isDark ? 0.24 : 0.16)})`,
+          );
+          halo.addColorStop(1, `rgba(${fg.r}, ${fg.g}, ${fg.b}, 0)`);
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(px, py, 16, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.strokeStyle = `rgba(${fg.r}, ${fg.g}, ${fg.b}, ${state.pointer.presence * (isDark ? 0.36 : 0.28)})`;
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Needle-thin optical diffraction stars
     for (const p of state.particles) {
       const tw = (Math.sin(state.t * 0.02 + p.tw) + 1) / 2;
-      const r = p.r * (0.75 + tw * 0.7);
-      const alpha = 0.22 + tw * 0.35;
+      const r = p.r * (0.76 + tw * 0.56) + p.lit * 2.2;
+      const alpha = clamp(0.26 + tw * 0.34 + p.lit * 0.38, 0, 0.94);
+
+      if (
+        (p.major || p.lit > 0.22) &&
+        typeof ctx.createRadialGradient === "function" &&
+        typeof ctx.arc === "function"
+      ) {
+        const glowR = r * 2.3;
+        const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glowR);
+        glow.addColorStop(
+          0,
+          `rgba(${fg.r}, ${fg.g}, ${fg.b}, ${alpha * (isDark ? 0.34 : 0.2)})`,
+        );
+        glow.addColorStop(1, `rgba(${fg.r}, ${fg.g}, ${fg.b}, 0)`);
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       ctx.fillStyle = `rgba(${fg.r}, ${fg.g}, ${fg.b}, ${alpha})`;
       ctx.beginPath();
-      const inset = r * 0.22;
+      const inset = r * 0.14;
       ctx.moveTo(p.x, p.y - r);
       ctx.lineTo(p.x + inset, p.y - inset);
       ctx.lineTo(p.x + r, p.y);
@@ -248,20 +456,36 @@ export function initHomeShellConstellationBackground() {
     }
   };
 
-  const tick = () => {
-    draw();
+  const tick = (timestamp: number) => {
+    const dt =
+      timestamp > 0 && state.lastTimestamp > 0
+        ? timestamp - state.lastTimestamp
+        : 16.667;
+    if (timestamp > 0) {
+      state.lastTimestamp = timestamp;
+    }
+    const dtScale = clamp(dt / 16.667, 0.4, 2.4);
+    draw(dtScale);
     state.raf = requestAnimationFrame(tick);
   };
 
   const stop = () => {
     cancelAnimationFrame(state.raf);
     state.raf = 0;
+    state.lastTimestamp = 0;
+  };
+
+  const start = () => {
+    if (!state.raf) {
+      state.lastTimestamp = 0;
+      state.raf = requestAnimationFrame(tick);
+    }
   };
 
   const themeObserver = new MutationObserver(() => {
     ink = resolveInk();
     if (prefersReduced && document.visibilityState !== "hidden") {
-      draw();
+      draw(1);
     }
   });
   themeObserver.observe(document.documentElement, {
@@ -270,13 +494,30 @@ export function initHomeShellConstellationBackground() {
   });
 
   const onMove = (event: PointerEvent) => {
-    state.pointer.x = event.clientX - state.rectLeft;
-    state.pointer.y = event.clientY - state.rectTop;
+    state.pointer.tx = event.clientX - state.rectLeft;
+    state.pointer.ty = event.clientY - state.rectTop;
     state.pointer.active = true;
+    const target = event.target;
+    const nextCard =
+      target && typeof (target as Element).closest === "function"
+        ? (target as Element).closest(FRIEND_CARD_SELECTOR)
+        : null;
+    if (nextCard !== state.hoveredCard) {
+      state.hoveredCard = nextCard;
+      refreshHoveredCardBounds();
+    }
   };
 
   const onLeave = () => {
     state.pointer.active = false;
+    state.hoveredCard = null;
+    state.cachedCardBounds = null;
+  };
+
+  const onScroll = () => {
+    if (state.hoveredCard) {
+      refreshHoveredCardBounds();
+    }
   };
 
   const onReducedMotionChange = () => {
@@ -284,24 +525,26 @@ export function initHomeShellConstellationBackground() {
     if (prefersReduced) {
       stop();
       state.pointer.active = false;
+      state.hoveredCard = null;
+      state.cachedCardBounds = null;
       if (document.visibilityState !== "hidden") {
-        draw();
+        draw(1);
       }
-    } else if (document.visibilityState !== "hidden" && !state.raf) {
-      tick();
+    } else if (document.visibilityState !== "hidden") {
+      start();
     }
   };
 
   const onVisibility = () => {
     if (document.visibilityState === "hidden") stop();
-    else if (prefersReduced) draw();
-    else if (!state.raf) tick();
+    else if (prefersReduced) draw(1);
+    else start();
   };
 
   const onResize = () => {
     resize();
     // Without the animation loop nothing repaints the cleared bitmap.
-    if (prefersReduced) draw();
+    if (prefersReduced) draw(1);
   };
 
   const cleanup = () => {
@@ -313,6 +556,10 @@ export function initHomeShellConstellationBackground() {
   browserWindow.__homeShellConstellationBackgroundCleanup = cleanup;
 
   window.addEventListener("resize", onResize, {
+    passive: true,
+    signal: controller.signal,
+  });
+  window.addEventListener("scroll", onScroll, {
     passive: true,
     signal: controller.signal,
   });
@@ -332,6 +579,6 @@ export function initHomeShellConstellationBackground() {
   });
 
   resize();
-  if (prefersReduced) draw();
-  else tick();
+  if (prefersReduced) draw(1);
+  else start();
 }
