@@ -114,17 +114,17 @@ caption: 'Clear air after midnight above the ridge line.'
 ---
 ```
 
-| 字段                                          | 说明                                                                                        |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| title                                         | 照片标题（**必填**）                                                                        |
-| image                                         | 同目录 `./images/...` 原图、站点根路径 `/...` 或 `http(s)://` 地址（**必填**）              |
-| alt / caption                                 | 无障碍替代文本（省略回退为 `title`）与 Hover / 灯箱说明文字                                 |
-| takenAt                                       | 拍摄时间（支持 `YYYY-MM-DD` 或 `YYYY-MM-DD HH:mm`），优先于 EXIF 与 Git 时间                |
-| location / coordinates / latitude / longitude | 拍摄地点与 GPS 坐标（同时支持 `altitude` 海拔）                                             |
-| device / camera / lens                        | 拍摄设备机型（如 `Apple iPhone 16 Pro`）与镜头规格                                          |
-| iso / focalLength / ev / aperture / shutter   | Apple Photos 5 项曝光参数条（自动格式化为 `ISO`、`mm`、`ev`、`ƒ/`、`s`）                    |
-| megapixels / dimensions / format / fileSize   | 图像规格与 `colorSpace` 色彩空间（如 `48 MP`、`8064 × 6048`、`HEIF`、`Display P3`）         |
-| livePhoto / hdr / raw / mode / album          | 拍摄模式与媒体徽章（`LIVE`、`HDR`、`RAW`/`ProRAW`、`Night Mode`、相册标签）                 |
+| 字段                                          | 说明                                                                                                                    |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| title                                         | 照片标题（**必填**）                                                                                                    |
+| image                                         | 同目录 `./images/...` 原图、站点根路径 `/...` 或 `http(s)://` 地址（**必填**）                                          |
+| alt / caption                                 | 无障碍替代文本（省略回退为 `title`）与 Hover / 灯箱说明文字                                                             |
+| takenAt                                       | 拍摄时间（支持 `YYYY-MM-DD` 或 `YYYY-MM-DD HH:mm`），优先于 EXIF 与 Git 时间                                            |
+| location / coordinates / latitude / longitude | 拍摄地点与 GPS 坐标（同时支持 `altitude` 海拔）                                                                         |
+| device / camera / lens                        | 拍摄设备机型（如 `Apple iPhone 16 Pro`）与镜头规格                                                                      |
+| iso / focalLength / ev / aperture / shutter   | Apple Photos 5 项曝光参数条（自动格式化为 `ISO`、`mm`、`ev`、`ƒ/`、`s`）                                                |
+| megapixels / dimensions / format / fileSize   | 图像规格与 `colorSpace` 色彩空间（如 `48 MP`、`8064 × 6048`、`HEIF`、`Display P3`）                                     |
+| livePhoto / hdr / raw / mode / album          | 拍摄模式与媒体徽章（`LIVE`、`HDR`、`RAW`/`ProRAW`、`Night Mode`、相册标签）                                             |
 | featured / aspect / published                 | 精选星标相框、画幅比例覆盖（默认 `auto` 按原图比例瀑布流展示，或指定 `landscape`/`portrait`/`square`/`wide`）及草稿开关 |
 
 ## 固定页面 frontmatter
