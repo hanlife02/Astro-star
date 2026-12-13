@@ -1,3 +1,17 @@
+import {
+  ROOT_OBSERVER_ATTRIBUTE_FILTER,
+  computeCanvasScale,
+  createAlphaPalette,
+  createFramePacer,
+  createRadialGlowSprite,
+  createResizeScheduler,
+  createScrollActivityTracker,
+  isDocumentBackgroundSuspended,
+  isTouchPointerEvent,
+  resolveBackgroundPerfTier,
+  type AlphaPalette,
+} from "./home-shell-background-perf";
+
 type ConstellationParticle = {
   x: number;
   y: number;
@@ -30,6 +44,8 @@ type HomeShellConstellationWindow = Window & {
 const CONSTELLATION_CANVAS_SELECTOR = ".constellation-bg__canvas";
 const FRIEND_CARD_SELECTOR = "[data-friend-link-card]";
 const REDUCED_MOTION_MEDIA_QUERY = "(prefers-reduced-motion: reduce)";
+const CHORD_BUCKET_COUNT = 8;
+const MAX_CHORD_ALPHA = 0.72;
 
 const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n));
 
@@ -101,10 +117,42 @@ export function initHomeShellConstellationBackground() {
   const speed = Number(canvas.dataset.speed ?? "0.22");
   const reducedMedia = matchMedia(REDUCED_MOTION_MEDIA_QUERY);
   let prefersReduced = reducedMedia.matches;
-  const dpr = () => Math.min(2, window.devicePixelRatio || 1);
+  let perfTier = resolveBackgroundPerfTier();
   const controller = new AbortController();
+  const supportsPath2D = typeof Path2D === "function";
 
   let ink = resolveInk();
+  let fgPalette: AlphaPalette = createAlphaPalette(
+    ink.fg.r,
+    ink.fg.g,
+    ink.fg.b,
+    64,
+  );
+  let mutedPalette: AlphaPalette = createAlphaPalette(
+    ink.muted.r,
+    ink.muted.g,
+    ink.muted.b,
+    64,
+  );
+  let glowSprite = createRadialGlowSprite(
+    ink.fg.r,
+    ink.fg.g,
+    ink.fg.b,
+    64,
+    0.3,
+  );
+
+  const rebuildInkAssets = () => {
+    ink = resolveInk();
+    fgPalette = createAlphaPalette(ink.fg.r, ink.fg.g, ink.fg.b, 64);
+    mutedPalette = createAlphaPalette(
+      ink.muted.r,
+      ink.muted.g,
+      ink.muted.b,
+      64,
+    );
+    glowSprite = createRadialGlowSprite(ink.fg.r, ink.fg.g, ink.fg.b, 64, 0.3);
+  };
 
   const state: {
     w: number;
@@ -114,7 +162,6 @@ export function initHomeShellConstellationBackground() {
     particles: ConstellationParticle[];
     raf: number;
     t: number;
-    lastTimestamp: number;
     pointer: {
       x: number;
       y: number;
@@ -140,7 +187,6 @@ export function initHomeShellConstellationBackground() {
     particles: [],
     raf: 0,
     t: 0,
-    lastTimestamp: 0,
     pointer: {
       x: -1,
       y: -1,
@@ -153,6 +199,12 @@ export function initHomeShellConstellationBackground() {
     cachedCardBounds: null,
     cardFocus: { cx: 0, cy: 0, rx: 0, ry: 0, strength: 0 },
   };
+
+  const pacer = createFramePacer(() => perfTier, {
+    activeFps: 60,
+    idleFps: 30,
+    scrollFps: 20,
+  });
 
   const makeParticle = (index: number): ConstellationParticle => {
     const angle = Math.random() * Math.PI * 2;
@@ -194,18 +246,30 @@ export function initHomeShellConstellationBackground() {
   };
 
   const resize = () => {
+    perfTier = resolveBackgroundPerfTier();
     const rect = canvas.getBoundingClientRect();
-    const scale = dpr();
     state.rectLeft = rect.left ?? 0;
     state.rectTop = rect.top ?? 0;
-    state.w = Math.max(1, Math.floor(rect.width));
-    state.h = Math.max(1, Math.floor(rect.height));
-    canvas.width = Math.floor(state.w * scale);
-    canvas.height = Math.floor(state.h * scale);
+    const nextW = Math.max(1, Math.floor(rect.width));
+    const nextH = Math.max(1, Math.floor(rect.height));
+    const scale = computeCanvasScale(nextW, nextH, perfTier);
+    const backingW = Math.floor(nextW * scale);
+    const backingH = Math.floor(nextH * scale);
+
+    state.w = nextW;
+    state.h = nextH;
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+    }
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
-    const baseCount = Math.floor((state.w * state.h) / 16000);
-    const count = clamp(Math.floor(baseCount * density), 40, 128);
+    const compact = perfTier.mobile || perfTier.coarsePointer;
+    const areaDivisor = compact ? 20000 : perfTier.lowPower ? 21000 : 18000;
+    const minCount = compact ? 24 : 40;
+    const maxCount = compact ? 48 : perfTier.lowPower ? 68 : 92;
+    const baseCount = Math.floor((state.w * state.h) / areaDivisor);
+    const count = clamp(Math.floor(baseCount * density), minCount, maxCount);
     while (state.particles.length < count) {
       state.particles.push(makeParticle(state.particles.length));
     }
@@ -218,14 +282,39 @@ export function initHomeShellConstellationBackground() {
     }
   };
 
+  const drawGlow = (x: number, y: number, radius: number, alpha: number) => {
+    if (alpha <= 0.005 || radius <= 0.5) return;
+    if (glowSprite && typeof ctx.drawImage === "function") {
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = clamp(alpha, 0, 1);
+      ctx.drawImage(glowSprite, x - radius, y - radius, radius * 2, radius * 2);
+      ctx.globalAlpha = prevAlpha;
+      return;
+    }
+
+    if (
+      typeof ctx.createRadialGradient === "function" &&
+      typeof ctx.arc === "function"
+    ) {
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      glow.addColorStop(0, fgPalette.sample(alpha));
+      glow.addColorStop(1, fgPalette.sample(0));
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+
   const draw = (dtScale = 1) => {
     ctx.clearRect(0, 0, state.w, state.h);
 
     const maxD = maxDistance;
     const maxD2 = maxD * maxD;
+    const invMaxD = 1 / Math.max(1, maxD);
     const cursorLinkMax = maxD * 1.15;
     const cursorLinkMax2 = cursorLinkMax * cursorLinkMax;
-    const { fg, muted, isDark } = ink;
+    const { isDark } = ink;
 
     if (!prefersReduced) {
       state.t += dtScale;
@@ -297,7 +386,7 @@ export function initHomeShellConstellationBackground() {
           const d2 = dx * dx + dy * dy;
           if (d2 <= maxD2) {
             const d = Math.sqrt(d2);
-            const proximity = 1 - d / maxD;
+            const proximity = 1 - d * invMaxD;
             const force = proximity * 0.018;
             p.vx += dx * force * 0.0009 * dtScale;
             p.vy += dy * force * 0.0009 * dtScale;
@@ -310,8 +399,9 @@ export function initHomeShellConstellationBackground() {
             (p.x - state.cardFocus.cx) / Math.max(1, state.cardFocus.rx * 1.4);
           const ndy =
             (p.y - state.cardFocus.cy) / Math.max(1, state.cardFocus.ry * 1.4);
-          const nd = Math.hypot(ndx, ndy);
-          if (nd > 0.52 && nd < 1.42) {
+          const ndSq = ndx * ndx + ndy * ndy;
+          if (ndSq > 0.2704 && ndSq < 2.0164) {
+            const nd = Math.sqrt(ndSq);
             targetLit = Math.max(
               targetLit,
               (1 - Math.abs(nd - 0.96) / 0.46) *
@@ -338,77 +428,143 @@ export function initHomeShellConstellationBackground() {
       }
     }
 
-    // Star-to-star constellation chords
+    // Star-to-star constellation chords: batch into alpha buckets with Path2D when available
     ctx.lineWidth = 0.9;
-    for (let i = 0; i < state.particles.length; i++) {
-      const a = state.particles[i];
+    const particles = state.particles;
+    const count = particles.length;
+    if (supportsPath2D) {
+      const buckets: Array<Path2D | null> = new Array(CHORD_BUCKET_COUNT).fill(
+        null,
+      );
+      for (let i = 0; i < count; i++) {
+        const a = particles[i];
+        for (let j = i + 1; j < count; j++) {
+          const b = particles[j];
+          const dx = a.x - b.x;
+          if (dx > maxD || dx < -maxD) continue;
+          const dy = a.y - b.y;
+          if (dy > maxD || dy < -maxD) continue;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > maxD2) continue;
 
-      for (let j = i + 1; j < state.particles.length; j++) {
-        const b = state.particles[j];
-        const dx = a.x - b.x;
-        const dy = a.y - b.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 > maxD2) continue;
+          const d = Math.sqrt(d2);
+          const litBoost = Math.max(a.lit, b.lit) * 0.28;
+          const alpha = clamp(
+            (1 - d * invMaxD) * (0.32 + litBoost),
+            0,
+            MAX_CHORD_ALPHA,
+          );
+          const idx = Math.min(
+            CHORD_BUCKET_COUNT - 1,
+            Math.floor((alpha / MAX_CHORD_ALPHA) * CHORD_BUCKET_COUNT),
+          );
+          let path = buckets[idx];
+          if (!path) {
+            path = new Path2D();
+            buckets[idx] = path;
+          }
+          path.moveTo(a.x, a.y);
+          path.lineTo(b.x, b.y);
+        }
+      }
+      for (let b = 0; b < CHORD_BUCKET_COUNT; b++) {
+        const path = buckets[b];
+        if (!path) continue;
+        const bucketAlpha = ((b + 0.5) / CHORD_BUCKET_COUNT) * MAX_CHORD_ALPHA;
+        ctx.strokeStyle = mutedPalette.sample(bucketAlpha);
+        ctx.stroke(path);
+      }
+    } else {
+      for (let i = 0; i < count; i++) {
+        const a = particles[i];
+        for (let j = i + 1; j < count; j++) {
+          const b = particles[j];
+          const dx = a.x - b.x;
+          if (dx > maxD || dx < -maxD) continue;
+          const dy = a.y - b.y;
+          if (dy > maxD || dy < -maxD) continue;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > maxD2) continue;
 
-        const d = Math.sqrt(d2);
-        const litBoost = Math.max(a.lit, b.lit) * 0.28;
-        const alpha = (1 - d / maxD) * (0.32 + litBoost);
-        ctx.strokeStyle = `rgba(${muted.r}, ${muted.g}, ${muted.b}, ${clamp(alpha, 0, 0.72)})`;
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.stroke();
+          const d = Math.sqrt(d2);
+          const litBoost = Math.max(a.lit, b.lit) * 0.28;
+          const alpha = clamp(
+            (1 - d * invMaxD) * (0.32 + litBoost),
+            0,
+            MAX_CHORD_ALPHA,
+          );
+          ctx.strokeStyle = mutedPalette.sample(alpha);
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
       }
     }
 
-    // Cursor Star-Bridge: cursor acts as a luminous constellation node weaving chords to nearby stars
+    // Cursor Star-Bridge: single shared radial gradient + batched chord path
     if (!prefersReduced && state.pointer.presence > 0.03) {
       const px = state.pointer.x;
       const py = state.pointer.y;
       ctx.lineWidth = 1;
-      for (const p of state.particles) {
-        const dx = p.x - px;
-        const dy = p.y - py;
-        const d2 = dx * dx + dy * dy;
-        if (d2 > cursorLinkMax2) continue;
-
-        const d = Math.sqrt(d2);
-        const fade = (1 - d / cursorLinkMax) * state.pointer.presence;
-        if (typeof ctx.createLinearGradient === "function") {
-          const grad = ctx.createLinearGradient(px, py, p.x, p.y);
-          grad.addColorStop(
-            0,
-            `rgba(${fg.r}, ${fg.g}, ${fg.b}, ${fade * (isDark ? 0.52 : 0.42)})`,
-          );
-          grad.addColorStop(
-            1,
-            `rgba(${muted.r}, ${muted.g}, ${muted.b}, ${fade * (isDark ? 0.16 : 0.14)})`,
-          );
-          ctx.strokeStyle = grad;
-        } else {
-          ctx.strokeStyle = `rgba(${muted.r}, ${muted.g}, ${muted.b}, ${fade * 0.34})`;
+      if (supportsPath2D && typeof ctx.createRadialGradient === "function") {
+        const bridgePath = new Path2D();
+        let hasBridge = false;
+        for (const p of particles) {
+          const dx = p.x - px;
+          if (dx > cursorLinkMax || dx < -cursorLinkMax) continue;
+          const dy = p.y - py;
+          if (dy > cursorLinkMax || dy < -cursorLinkMax) continue;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > cursorLinkMax2) continue;
+          bridgePath.moveTo(px, py);
+          bridgePath.lineTo(p.x, p.y);
+          hasBridge = true;
         }
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(p.x, p.y);
-        ctx.stroke();
+        if (hasBridge) {
+          const radial = ctx.createRadialGradient(
+            px,
+            py,
+            0,
+            px,
+            py,
+            cursorLinkMax,
+          );
+          radial.addColorStop(
+            0,
+            fgPalette.sample(state.pointer.presence * (isDark ? 0.52 : 0.42)),
+          );
+          radial.addColorStop(
+            0.7,
+            mutedPalette.sample(state.pointer.presence * (isDark ? 0.2 : 0.16)),
+          );
+          radial.addColorStop(1, mutedPalette.sample(0));
+          ctx.strokeStyle = radial;
+          ctx.stroke(bridgePath);
+        }
+      } else {
+        for (const p of particles) {
+          const dx = p.x - px;
+          const dy = p.y - py;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > cursorLinkMax2) continue;
+
+          const d = Math.sqrt(d2);
+          const fade = (1 - d / cursorLinkMax) * state.pointer.presence;
+          ctx.strokeStyle = mutedPalette.sample(fade * 0.34);
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        }
       }
 
-      // Soft optical ring around cursor node (uses arc so particle polygon count stays exact)
+      // Soft optical ring around cursor node
       if (typeof ctx.arc === "function") {
-        if (typeof ctx.createRadialGradient === "function") {
-          const halo = ctx.createRadialGradient(px, py, 0, px, py, 16);
-          halo.addColorStop(
-            0,
-            `rgba(${fg.r}, ${fg.g}, ${fg.b}, ${state.pointer.presence * (isDark ? 0.24 : 0.16)})`,
-          );
-          halo.addColorStop(1, `rgba(${fg.r}, ${fg.g}, ${fg.b}, 0)`);
-          ctx.fillStyle = halo;
-          ctx.beginPath();
-          ctx.arc(px, py, 16, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.strokeStyle = `rgba(${fg.r}, ${fg.g}, ${fg.b}, ${state.pointer.presence * (isDark ? 0.36 : 0.28)})`;
+        drawGlow(px, py, 16, state.pointer.presence * (isDark ? 0.24 : 0.16));
+        ctx.strokeStyle = fgPalette.sample(
+          state.pointer.presence * (isDark ? 0.36 : 0.28),
+        );
         ctx.lineWidth = 0.85;
         ctx.beginPath();
         ctx.arc(px, py, 4.5, 0, Math.PI * 2);
@@ -417,30 +573,16 @@ export function initHomeShellConstellationBackground() {
     }
 
     // Needle-thin optical diffraction stars
-    for (const p of state.particles) {
+    for (const p of particles) {
       const tw = (Math.sin(state.t * 0.02 + p.tw) + 1) / 2;
       const r = p.r * (0.76 + tw * 0.56) + p.lit * 2.2;
       const alpha = clamp(0.26 + tw * 0.34 + p.lit * 0.38, 0, 0.94);
 
-      if (
-        (p.major || p.lit > 0.22) &&
-        typeof ctx.createRadialGradient === "function" &&
-        typeof ctx.arc === "function"
-      ) {
-        const glowR = r * 2.3;
-        const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glowR);
-        glow.addColorStop(
-          0,
-          `rgba(${fg.r}, ${fg.g}, ${fg.b}, ${alpha * (isDark ? 0.34 : 0.2)})`,
-        );
-        glow.addColorStop(1, `rgba(${fg.r}, ${fg.g}, ${fg.b}, 0)`);
-        ctx.fillStyle = glow;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
-        ctx.fill();
+      if (p.major || p.lit > 0.22) {
+        drawGlow(p.x, p.y, r * 2.3, alpha * (isDark ? 0.34 : 0.2));
       }
 
-      ctx.fillStyle = `rgba(${fg.r}, ${fg.g}, ${fg.b}, ${alpha})`;
+      ctx.fillStyle = fgPalette.sample(alpha);
       ctx.beginPath();
       const inset = r * 0.14;
       ctx.moveTo(p.x, p.y - r);
@@ -456,44 +598,82 @@ export function initHomeShellConstellationBackground() {
     }
   };
 
-  const tick = (timestamp: number) => {
-    const dt =
-      timestamp > 0 && state.lastTimestamp > 0
-        ? timestamp - state.lastTimestamp
-        : 16.667;
-    if (timestamp > 0) {
-      state.lastTimestamp = timestamp;
-    }
-    const dtScale = clamp(dt / 16.667, 0.4, 2.4);
-    draw(dtScale);
-    state.raf = requestAnimationFrame(tick);
-  };
+  const scrollTracker = createScrollActivityTracker(controller.signal, {
+    shouldTick: () => state.hoveredCard !== null,
+    onScrollTick: () => {
+      if (state.hoveredCard) refreshHoveredCardBounds();
+    },
+  });
 
   const stop = () => {
     cancelAnimationFrame(state.raf);
     state.raf = 0;
-    state.lastTimestamp = 0;
+    pacer.reset();
+  };
+
+  const tick = (timestamp: number) => {
+    if (isDocumentBackgroundSuspended()) {
+      stop();
+      return;
+    }
+
+    const isInteractive =
+      state.pointer.active ||
+      state.pointer.presence > 0.02 ||
+      state.cardFocus.strength > 0.02;
+    const pacing = pacer.shouldDraw(
+      timestamp,
+      isInteractive,
+      scrollTracker.isScrolling(),
+    );
+
+    if (pacing.draw) {
+      const startMs =
+        typeof performance !== "undefined" &&
+        typeof performance.now === "function"
+          ? performance.now()
+          : 0;
+      draw(pacing.dtScale);
+      if (startMs > 0) {
+        pacer.recordDrawDuration(performance.now() - startMs);
+      }
+    }
+
+    state.raf = requestAnimationFrame(tick);
   };
 
   const start = () => {
-    if (!state.raf) {
-      state.lastTimestamp = 0;
+    if (!state.raf && !prefersReduced && !isDocumentBackgroundSuspended()) {
+      pacer.reset();
       state.raf = requestAnimationFrame(tick);
     }
   };
 
+  let lastTheme = document.documentElement.dataset.theme;
   const themeObserver = new MutationObserver(() => {
-    ink = resolveInk();
-    if (prefersReduced && document.visibilityState !== "hidden") {
-      draw(1);
+    const nextTheme = document.documentElement.dataset.theme;
+    const themeChanged = nextTheme !== lastTheme;
+    lastTheme = nextTheme;
+    if (themeChanged) {
+      rebuildInkAssets();
+    }
+    if (isDocumentBackgroundSuspended()) {
+      stop();
+      return;
+    }
+    if (prefersReduced) {
+      if (themeChanged) draw(1);
+    } else {
+      start();
     }
   });
   themeObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["data-theme"],
+    attributeFilter: [...ROOT_OBSERVER_ATTRIBUTE_FILTER],
   });
 
   const onMove = (event: PointerEvent) => {
+    if (isTouchPointerEvent(event)) return;
     state.pointer.tx = event.clientX - state.rectLeft;
     state.pointer.ty = event.clientY - state.rectTop;
     state.pointer.active = true;
@@ -514,12 +694,6 @@ export function initHomeShellConstellationBackground() {
     state.cachedCardBounds = null;
   };
 
-  const onScroll = () => {
-    if (state.hoveredCard) {
-      refreshHoveredCardBounds();
-    }
-  };
-
   const onReducedMotionChange = () => {
     prefersReduced = reducedMedia.matches;
     if (prefersReduced) {
@@ -527,25 +701,25 @@ export function initHomeShellConstellationBackground() {
       state.pointer.active = false;
       state.hoveredCard = null;
       state.cachedCardBounds = null;
-      if (document.visibilityState !== "hidden") {
+      if (!isDocumentBackgroundSuspended()) {
         draw(1);
       }
-    } else if (document.visibilityState !== "hidden") {
+    } else if (!isDocumentBackgroundSuspended()) {
       start();
     }
   };
 
   const onVisibility = () => {
-    if (document.visibilityState === "hidden") stop();
+    if (isDocumentBackgroundSuspended()) stop();
     else if (prefersReduced) draw(1);
     else start();
   };
 
-  const onResize = () => {
+  const onResize = createResizeScheduler(() => {
     resize();
     // Without the animation loop nothing repaints the cleared bitmap.
     if (prefersReduced) draw(1);
-  };
+  }, controller.signal);
 
   const cleanup = () => {
     stop();
@@ -559,7 +733,7 @@ export function initHomeShellConstellationBackground() {
     passive: true,
     signal: controller.signal,
   });
-  window.addEventListener("scroll", onScroll, {
+  window.addEventListener("scroll", scrollTracker.onScroll, {
     passive: true,
     signal: controller.signal,
   });

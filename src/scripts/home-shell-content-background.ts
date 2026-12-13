@@ -1,8 +1,29 @@
+import {
+  ROOT_OBSERVER_ATTRIBUTE_FILTER,
+  computeCanvasScale,
+  createAlphaPalette,
+  createFramePacer,
+  createRadialGlowSprite,
+  createResizeScheduler,
+  createScrollActivityTracker,
+  isDocumentBackgroundSuspended,
+  isTouchPointerEvent,
+  resolveBackgroundPerfTier,
+  type AlphaPalette,
+} from "./home-shell-background-perf";
+
 type ContentBgInk = {
   r: number;
   g: number;
   b: number;
   isDark: boolean;
+};
+
+type DirtyRect = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 };
 
 type HomeShellContentBackgroundWindow = Window & {
@@ -12,6 +33,7 @@ type HomeShellContentBackgroundWindow = Window & {
 const CONTENT_CANVAS_SELECTOR = ".content-bg__canvas";
 const REDUCED_MOTION_MEDIA_QUERY = "(prefers-reduced-motion: reduce)";
 const IDLE_HOLD_FRAMES = 48; // ~0.8s after cursor stops before fading softly to 0% CPU sleep
+const CROSS_BUCKET_COUNT = 5;
 
 const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, value));
@@ -71,14 +93,58 @@ export function initHomeShellContentBackground() {
   const container = canvas.parentElement;
   const reducedMedia = matchMedia(REDUCED_MOTION_MEDIA_QUERY);
   let prefersReduced = reducedMedia.matches;
-  const dpr = () => Math.min(2, window.devicePixelRatio || 1);
+  let perfTier = resolveBackgroundPerfTier();
   const controller = new AbortController();
+  const supportsPath2D = typeof Path2D === "function";
 
   let ink = resolveInk(canvas);
+  let inkPalette: AlphaPalette = createAlphaPalette(ink.r, ink.g, ink.b, 64);
+  let glowSprite: HTMLCanvasElement | null = null;
+  let glowSpriteReady = false;
 
-  const state = {
+  const ensureGlowSprite = () => {
+    if (!glowSpriteReady) {
+      glowSprite = createRadialGlowSprite(ink.r, ink.g, ink.b, 96, 0.3);
+      glowSpriteReady = true;
+    }
+    return glowSprite;
+  };
+
+  const rebuildInkAssets = () => {
+    ink = resolveInk(canvas);
+    inkPalette = createAlphaPalette(ink.r, ink.g, ink.b, 64);
+    glowSprite = null;
+    glowSpriteReady = false;
+  };
+
+  const state: {
+    w: number;
+    h: number;
+    scale: number;
+    allocated: boolean;
+    rectLeft: number;
+    rectTop: number;
+    grid: number;
+    major: number;
+    gridOriginX: number;
+    majorOriginX: number;
+    marginLineX: number;
+    raf: number;
+    idleCountdown: number;
+    dirty: DirtyRect | null;
+    cursor: {
+      x: number;
+      y: number;
+      tx: number;
+      ty: number;
+      active: boolean;
+      presence: number;
+    };
+  } = {
     w: 0,
     h: 0,
+    scale: 1,
+    allocated: false,
     rectLeft: 0,
     rectTop: 0,
     grid: 24,
@@ -87,8 +153,8 @@ export function initHomeShellContentBackground() {
     majorOriginX: 0,
     marginLineX: 64,
     raf: 0,
-    lastTimestamp: 0,
     idleCountdown: 0,
+    dirty: null,
     cursor: {
       x: -999,
       y: -999,
@@ -99,8 +165,13 @@ export function initHomeShellContentBackground() {
     },
   };
 
-  const inkRgba = (alpha: number) =>
-    `rgba(${ink.r}, ${ink.g}, ${ink.b}, ${clamp(alpha, 0, 1)})`;
+  const pacer = createFramePacer(() => perfTier, {
+    activeFps: 60,
+    idleFps: 60,
+    scrollFps: 20,
+  });
+
+  const inkRgba = (alpha: number) => inkPalette.sample(alpha);
 
   const syncGridMetrics = () => {
     const target = container ?? document.documentElement;
@@ -134,17 +205,60 @@ export function initHomeShellContentBackground() {
     }
   };
 
-  const resize = () => {
+  const allocateBackingStore = () => {
+    const backingW = Math.floor(state.w * state.scale);
+    const backingH = Math.floor(state.h * state.scale);
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+    }
+    ctx.setTransform(state.scale, 0, 0, state.scale, 0, 0);
+    state.allocated = true;
+    state.dirty = null;
+  };
+
+  const resize = (forceAllocate = false) => {
+    perfTier = resolveBackgroundPerfTier();
     const rect = canvas.getBoundingClientRect();
-    const scale = dpr();
     state.rectLeft = rect.left ?? 0;
     state.rectTop = rect.top ?? 0;
     state.w = Math.max(1, Math.floor(rect.width));
     state.h = Math.max(1, Math.floor(rect.height));
-    canvas.width = Math.floor(state.w * scale);
-    canvas.height = Math.floor(state.h * scale);
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    state.scale = computeCanvasScale(state.w, state.h, perfTier);
+
+    // On coarse/touch-only mobile devices, defer allocating a full-screen GPU texture
+    // unless a fine pointer actually interacts with the page.
+    if (forceAllocate || !perfTier.coarsePointer || state.allocated) {
+      allocateBackingStore();
+    } else {
+      if (canvas.width !== 1 || canvas.height !== 1) {
+        canvas.width = 1;
+        canvas.height = 1;
+      }
+      state.dirty = null;
+    }
     syncGridMetrics();
+  };
+
+  const drawGlow = (x: number, y: number, radius: number, alpha: number) => {
+    if (alpha <= 0.004 || radius <= 0.5) return;
+    const sprite = ensureGlowSprite();
+    if (sprite && typeof ctx.drawImage === "function") {
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = clamp(alpha, 0, 1);
+      ctx.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
+      ctx.globalAlpha = prevAlpha;
+      return;
+    }
+    if (typeof ctx.createRadialGradient === "function") {
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      glow.addColorStop(0, inkRgba(alpha));
+      glow.addColorStop(1, inkRgba(0));
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
   };
 
   const drawFourPointStar = (
@@ -155,14 +269,8 @@ export function initHomeShellContentBackground() {
     withHalo: boolean,
   ) => {
     if (alpha <= 0.005) return;
-    if (withHalo && typeof ctx.createRadialGradient === "function") {
-      const glow = ctx.createRadialGradient(x, y, 0, x, y, radius * 2.3);
-      glow.addColorStop(0, inkRgba(alpha * (ink.isDark ? 0.34 : 0.2)));
-      glow.addColorStop(1, inkRgba(0));
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(x, y, radius * 2.3, 0, Math.PI * 2);
-      ctx.fill();
+    if (withHalo) {
+      drawGlow(x, y, radius * 2.3, alpha * (ink.isDark ? 0.34 : 0.2));
     }
 
     const inset = radius * 0.15;
@@ -180,9 +288,17 @@ export function initHomeShellContentBackground() {
     ctx.fill();
   };
 
-  const drawFrame = (dtScale: number) => {
-    ctx.clearRect(0, 0, state.w, state.h);
+  const clearPreviousRegion = (forceFull = false) => {
+    if (forceFull || !state.dirty) {
+      ctx.clearRect(0, 0, state.w, state.h);
+      state.dirty = null;
+      return;
+    }
+    ctx.clearRect(state.dirty.x, state.dirty.y, state.dirty.w, state.dirty.h);
+    state.dirty = null;
+  };
 
+  const drawFrame = (dtScale: number) => {
     const isHolding = state.cursor.active && state.idleCountdown > 0;
     if (state.idleCountdown > 0) {
       state.idleCountdown = Math.max(0, state.idleCountdown - dtScale);
@@ -205,31 +321,29 @@ export function initHomeShellContentBackground() {
 
     if (state.cursor.presence <= 0.006 && !isHolding) {
       state.cursor.presence = 0;
+      clearPreviousRegion(true);
       return false; // Signal loop to sleep at 0% CPU
     }
 
+    clearPreviousRegion(false);
+
     const p = state.cursor.presence;
     const spotRadius = clamp(Math.min(state.w, state.h) * 0.2, 138, 188);
+    const spotRadiusSq = spotRadius * spotRadius;
+    const invSpotRadius = 1 / Math.max(1, spotRadius);
 
-    // Subtle drafting lamp spotlight
-    if (typeof ctx.createRadialGradient === "function") {
-      const spot = ctx.createRadialGradient(
-        state.cursor.x,
-        state.cursor.y,
-        0,
-        state.cursor.x,
-        state.cursor.y,
-        spotRadius,
-      );
-      spot.addColorStop(0, inkRgba((ink.isDark ? 0.055 : 0.035) * p));
-      spot.addColorStop(1, inkRgba(0));
-      ctx.fillStyle = spot;
-      ctx.fillRect(0, 0, state.w, state.h);
-    }
+    // Subtle drafting lamp spotlight (bounded drawImage/arc, never full-screen fillRect)
+    drawGlow(
+      state.cursor.x,
+      state.cursor.y,
+      spotRadius,
+      (ink.isDark ? 0.055 : 0.035) * p,
+    );
 
     // Illuminate pixel-aligned CSS grid intersections inside spotlight radius
     const grid = state.grid;
     const major = state.major;
+    const majorStepRows = Math.max(1, Math.round(major / grid));
     const minK = Math.ceil(
       (state.cursor.x - spotRadius - state.gridOriginX) / grid,
     );
@@ -242,21 +356,28 @@ export function initHomeShellContentBackground() {
       Math.floor((state.cursor.y + spotRadius) / grid),
     );
 
+    const maxCrossAlpha = ink.isDark ? 0.4 : 0.32;
+    const crossBuckets: Array<Path2D | null> | null = supportsPath2D
+      ? new Array<Path2D | null>(CROSS_BUCKET_COUNT).fill(null)
+      : null;
+
     ctx.lineWidth = 1;
     for (let k = minK; k <= maxK; k++) {
       const gx = state.gridOriginX + k * grid;
       if (gx < 0 || gx > state.w) continue;
-      const isMajorCol =
-        Math.abs(positiveMod(gx - state.majorOriginX, major)) < 0.75 ||
-        Math.abs(positiveMod(gx - state.majorOriginX, major) - major) < 0.75;
+      const majorMod = positiveMod(gx - state.majorOriginX, major);
+      const isMajorCol = majorMod < 0.75 || major - majorMod < 0.75;
 
       for (let row = minRow; row <= maxRow; row++) {
         const gy = row * grid;
-        const dist = Math.hypot(gx - state.cursor.x, gy - state.cursor.y);
-        if (dist >= spotRadius) continue;
+        const dx = gx - state.cursor.x;
+        const dy = gy - state.cursor.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq >= spotRadiusSq) continue;
 
-        const falloff = Math.pow(1 - dist / spotRadius, 1.55) * p;
-        const isMajorNode = isMajorCol && row % Math.round(major / grid) === 0;
+        const dist = Math.sqrt(distSq);
+        const falloff = Math.pow(1 - dist * invSpotRadius, 1.55) * p;
+        const isMajorNode = isMajorCol && row % majorStepRows === 0;
 
         if (isMajorNode) {
           drawFourPointStar(
@@ -268,19 +389,50 @@ export function initHomeShellContentBackground() {
           );
         } else {
           const arm = 2.6 + falloff * 1.9;
-          ctx.strokeStyle = inkRgba(falloff * (ink.isDark ? 0.4 : 0.32));
-          ctx.beginPath();
-          ctx.moveTo(gx + 0.5 - arm, gy + 0.5);
-          ctx.lineTo(gx + 0.5 + arm, gy + 0.5);
-          ctx.moveTo(gx + 0.5, gy + 0.5 - arm);
-          ctx.lineTo(gx + 0.5, gy + 0.5 + arm);
-          ctx.stroke();
+          const cx = gx + 0.5;
+          const cy = gy + 0.5;
+          if (crossBuckets) {
+            const alpha = falloff * maxCrossAlpha;
+            const bucketIdx = Math.min(
+              CROSS_BUCKET_COUNT - 1,
+              Math.floor((alpha / maxCrossAlpha) * CROSS_BUCKET_COUNT),
+            );
+            let path = crossBuckets[bucketIdx];
+            if (!path) {
+              path = new Path2D();
+              crossBuckets[bucketIdx] = path;
+            }
+            path.moveTo(cx - arm, cy);
+            path.lineTo(cx + arm, cy);
+            path.moveTo(cx, cy - arm);
+            path.lineTo(cx, cy + arm);
+          } else {
+            ctx.strokeStyle = inkRgba(falloff * maxCrossAlpha);
+            ctx.beginPath();
+            ctx.moveTo(cx - arm, cy);
+            ctx.lineTo(cx + arm, cy);
+            ctx.moveTo(cx, cy - arm);
+            ctx.lineTo(cx, cy + arm);
+            ctx.stroke();
+          }
         }
       }
     }
 
+    if (crossBuckets) {
+      for (let b = 0; b < CROSS_BUCKET_COUNT; b++) {
+        const path = crossBuckets[b];
+        if (!path) continue;
+        const bucketAlpha = ((b + 0.5) / CROSS_BUCKET_COUNT) * maxCrossAlpha;
+        ctx.strokeStyle = inkRgba(bucketAlpha);
+        ctx.stroke(path);
+      }
+    }
+
     // Left margin-line vernier T-square tick gliding smoothly along cursor Y
-    if (state.marginLineX > 8 && state.marginLineX < state.w * 0.4) {
+    const hasMarginTick =
+      state.marginLineX > 8 && state.marginLineX < state.w * 0.4;
+    if (hasMarginTick) {
       const my = state.cursor.y;
       ctx.strokeStyle = inkRgba(0.48 * p);
       ctx.lineWidth = 1.2;
@@ -291,56 +443,109 @@ export function initHomeShellContentBackground() {
       drawFourPointStar(state.marginLineX + 0.5, my, 3.6, 0.56 * p, false);
     }
 
+    // Track tight dirty rectangle for next frame's clearRect
+    const pad = spotRadius + 16;
+    const minX = Math.max(
+      0,
+      Math.floor(
+        hasMarginTick
+          ? Math.min(state.cursor.x - pad, state.marginLineX - 12)
+          : state.cursor.x - pad,
+      ),
+    );
+    const minY = Math.max(0, Math.floor(state.cursor.y - pad));
+    const maxX = Math.min(
+      state.w,
+      Math.ceil(
+        hasMarginTick
+          ? Math.max(state.cursor.x + pad, state.marginLineX + 12)
+          : state.cursor.x + pad,
+      ),
+    );
+    const maxY = Math.min(state.h, Math.ceil(state.cursor.y + pad));
+    state.dirty = {
+      x: minX,
+      y: minY,
+      w: Math.max(0, maxX - minX),
+      h: Math.max(0, maxY - minY),
+    };
+
     return true;
   };
+
+  const scrollTracker = createScrollActivityTracker(controller.signal);
 
   const stop = () => {
     if (state.raf) {
       cancelAnimationFrame(state.raf);
       state.raf = 0;
-      state.lastTimestamp = 0;
+      pacer.reset();
     }
   };
 
   const tick = (timestamp: number) => {
-    const dt =
-      state.lastTimestamp > 0 ? timestamp - state.lastTimestamp : 16.667;
-    state.lastTimestamp = timestamp;
-    const dtScale = clamp(dt / 16.667, 0.4, 2.4);
-    const keepRunning = drawFrame(dtScale);
-    if (
-      keepRunning &&
-      !prefersReduced &&
-      document.visibilityState !== "hidden"
-    ) {
+    if (prefersReduced || isDocumentBackgroundSuspended()) {
+      stop();
+      if (state.allocated && state.dirty) {
+        clearPreviousRegion(true);
+      }
+      return;
+    }
+
+    const pacing = pacer.shouldDraw(
+      timestamp,
+      true,
+      scrollTracker.isScrolling(),
+    );
+
+    if (!pacing.draw) {
+      state.raf = requestAnimationFrame(tick);
+      return;
+    }
+
+    const keepRunning = drawFrame(pacing.dtScale);
+    if (keepRunning && !prefersReduced && !isDocumentBackgroundSuspended()) {
       state.raf = requestAnimationFrame(tick);
     } else {
       state.raf = 0;
-      state.lastTimestamp = 0;
+      pacer.reset();
     }
   };
 
   const wake = () => {
-    if (prefersReduced || document.visibilityState === "hidden") return;
+    if (prefersReduced || isDocumentBackgroundSuspended()) return;
+    if (!state.allocated) {
+      allocateBackingStore();
+    }
     if (!state.raf) {
-      state.lastTimestamp = 0;
+      pacer.reset();
       state.raf = requestAnimationFrame(tick);
     }
   };
 
+  let lastTheme = document.documentElement.dataset.theme;
   const themeObserver = new MutationObserver(() => {
-    ink = resolveInk(canvas);
+    const nextTheme = document.documentElement.dataset.theme;
+    const themeChanged = nextTheme !== lastTheme;
+    lastTheme = nextTheme;
+    if (themeChanged) {
+      rebuildInkAssets();
+    }
+    if (isDocumentBackgroundSuspended()) {
+      stop();
+      return;
+    }
     if (state.cursor.presence > 0.01 && !prefersReduced) {
       wake();
     }
   });
   themeObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["data-theme"],
+    attributeFilter: [...ROOT_OBSERVER_ATTRIBUTE_FILTER],
   });
 
   const onPointerMove = (event: PointerEvent) => {
-    if (prefersReduced) return;
+    if (prefersReduced || isTouchPointerEvent(event)) return;
     state.cursor.tx = event.clientX - state.rectLeft;
     state.cursor.ty = event.clientY - state.rectTop;
     state.cursor.active = true;
@@ -362,22 +567,24 @@ export function initHomeShellContentBackground() {
       stop();
       state.cursor.active = false;
       state.cursor.presence = 0;
-      ctx.clearRect(0, 0, state.w, state.h);
+      if (state.allocated) {
+        clearPreviousRegion(true);
+      }
     }
   };
 
   const onVisibility = () => {
-    if (document.visibilityState === "hidden") {
+    if (isDocumentBackgroundSuspended()) {
       stop();
     }
   };
 
-  const onResize = () => {
-    resize();
+  const onResize = createResizeScheduler(() => {
+    resize(false);
     if (state.cursor.presence > 0.01 && !prefersReduced) {
       wake();
     }
-  };
+  }, controller.signal);
 
   const cleanup = () => {
     stop();
@@ -388,6 +595,10 @@ export function initHomeShellContentBackground() {
   browserWindow.__homeShellContentBackgroundCleanup = cleanup;
 
   window.addEventListener("resize", onResize, {
+    passive: true,
+    signal: controller.signal,
+  });
+  window.addEventListener("scroll", scrollTracker.onScroll, {
     passive: true,
     signal: controller.signal,
   });
@@ -407,5 +618,5 @@ export function initHomeShellContentBackground() {
   });
 
   // Initialize geometry silently and stay asleep at 0% CPU until pointer interaction
-  resize();
+  resize(false);
 }
