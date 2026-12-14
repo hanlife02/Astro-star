@@ -12,7 +12,7 @@ function buildShortcutResponse(headOnly: boolean): Response {
     "Content-Type": "application/x-shortcuts",
     "Content-Disposition": `attachment; filename="${MOMENT_SHORTCUT_FILENAME}"`,
     "Content-Length": String(bytes.byteLength),
-    "Cache-Control": "public, max-age=3600",
+    "Cache-Control": "public, max-age=60, must-revalidate",
     "X-Content-Type-Options": "nosniff",
   };
   return new Response(headOnly ? null : new Uint8Array(bytes), {

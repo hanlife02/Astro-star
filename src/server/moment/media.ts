@@ -60,6 +60,135 @@ const VALID_ISOBMFF_BOX_TYPES = new Set([
   "mdat",
 ]);
 
+const VALID_MOTION_VIDEO_BRANDS = new Set([
+  "mp41",
+  "mp42",
+  "isom",
+  "iso2",
+  "iso5",
+  "iso6",
+  "avc1",
+  "M4V ",
+  "qt  ",
+  "MSNV",
+]);
+
+const FTYP_MARKER = Buffer.from("ftyp", "latin1");
+const PRINTABLE_FOURCC_RE = /^[\x20-\x7e]{4}$/;
+
+function isValidIsoBmffVideoSlice(slice: Buffer): boolean {
+  if (
+    slice.byteLength < 64 ||
+    slice.byteLength > MOMENT_MAX_VIDEO_BYTES ||
+    slice.subarray(4, 8).toString("latin1") !== "ftyp"
+  ) {
+    return false;
+  }
+
+  const firstSize = slice.readUInt32BE(0);
+  if (firstSize < 16 || firstSize > 128 || firstSize > slice.byteLength) {
+    return false;
+  }
+
+  const majorBrand = slice.subarray(8, 12).toString("latin1");
+  if (!VALID_MOTION_VIDEO_BRANDS.has(majorBrand)) {
+    return false;
+  }
+
+  let offset = 0;
+  let hasMoov = false;
+  let hasMdat = false;
+  let boxes = 0;
+
+  while (offset + 8 <= slice.byteLength && boxes < 256) {
+    let boxSize = slice.readUInt32BE(offset);
+    const boxType = slice.subarray(offset + 4, offset + 8).toString("latin1");
+    if (!PRINTABLE_FOURCC_RE.test(boxType)) return false;
+
+    if (boxSize === 1) {
+      if (offset + 16 > slice.byteLength) return false;
+      const hi = slice.readUInt32BE(offset + 8);
+      const lo = slice.readUInt32BE(offset + 12);
+      if (hi > 0) return false;
+      boxSize = lo;
+      if (boxSize < 16) return false;
+    } else if (boxSize === 0) {
+      boxSize = slice.byteLength - offset;
+    } else if (boxSize < 8) {
+      return false;
+    }
+
+    if (offset + boxSize > slice.byteLength) return false;
+    if (boxType === "moov") hasMoov = true;
+    else if (boxType === "mdat") hasMdat = true;
+
+    offset += boxSize;
+    boxes += 1;
+  }
+
+  return offset === slice.byteLength && hasMoov && hasMdat;
+}
+
+/**
+ * Extract an embedded MP4/QuickTime motion clip from Motion Photo JPEGs
+ * (e.g. WeChat, Xiaohongshu, Google/Android Motion Photos) where an ISO BMFF
+ * video stream is appended after the JPEG EOI marker. Returns null for normal
+ * static JPEGs or non-JPEG formats.
+ */
+export function extractEmbeddedMotionPhotoVideo(buffer: Buffer): Buffer | null {
+  if (
+    !buffer ||
+    buffer.byteLength < 128 ||
+    buffer[0] !== 0xff ||
+    buffer[1] !== 0xd8
+  ) {
+    return null;
+  }
+
+  // 1. Check XMP Motion Photo / MicroVideo byte-length hint in header
+  const headerSlice = buffer
+    .subarray(0, Math.min(buffer.byteLength, 65_536))
+    .toString("latin1");
+  const xmpMatches = [
+    headerSlice.match(/GCamera:MicroVideoOffset="(\d+)"/i),
+    headerSlice.match(
+      /Item:Mime="video\/(?:mp4|quicktime)"[^>]*Item:Length="(\d+)"/i,
+    ),
+    headerSlice.match(
+      /Item:Length="(\d+)"[^>]*Item:Mime="video\/(?:mp4|quicktime)"/i,
+    ),
+  ];
+  for (const match of xmpMatches) {
+    if (!match) continue;
+    const videoLen = Number.parseInt(match[1], 10);
+    if (!Number.isFinite(videoLen) || videoLen < 64) continue;
+    const start = buffer.byteLength - videoLen;
+    if (start > 16 && start < buffer.byteLength - 64) {
+      const candidate = buffer.subarray(start);
+      if (isValidIsoBmffVideoSlice(candidate)) {
+        return Buffer.from(candidate);
+      }
+    }
+  }
+
+  // 2. Fallback: locate appended ISO BMFF `ftyp` box after JPEG image data
+  let searchPos = 16;
+  while (searchPos < buffer.byteLength - 60) {
+    const ftypIdx = buffer.indexOf(FTYP_MARKER, searchPos);
+    if (ftypIdx === -1) break;
+    const start = ftypIdx - 4;
+    if (start >= 16) {
+      const candidate = buffer.subarray(start);
+      if (isValidIsoBmffVideoSlice(candidate)) {
+        return Buffer.from(candidate);
+      }
+    }
+    searchPos = ftypIdx + 4;
+  }
+
+  return null;
+}
+
 export function getMomentMediaContentType(filename: string): string {
   const lower = filename.toLowerCase();
   if (lower.endsWith(".mov")) return "video/quicktime";

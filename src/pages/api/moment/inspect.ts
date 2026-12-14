@@ -5,6 +5,7 @@ import {
   requireAuthenticatedMomentWrite,
 } from "../../../server/moment/http";
 import {
+  extractEmbeddedMotionPhotoVideo,
   inspectLiveVideoBuffer,
   inspectUploadedPhotoBuffer,
 } from "../../../server/moment/media";
@@ -116,6 +117,16 @@ export const POST: APIRoute = async (context) => {
 
     const buffer = Buffer.from(await photo.arrayBuffer());
     const meta = await inspectUploadedPhotoBuffer(buffer, photo.name);
+    const embeddedVideo = extractEmbeddedMotionPhotoVideo(buffer);
+    if (!videoDate && embeddedVideo) {
+      try {
+        videoDate = inspectLiveVideoBuffer(
+          embeddedVideo,
+          "motion.mp4",
+          "video/mp4",
+        ).creationDate;
+      } catch {}
+    }
     const exif = meta.exif;
     const resolvedCaptureDate =
       parseExifDateTime(exif.dateTimeOriginal, exif.offsetTimeOriginal) ??
@@ -150,6 +161,7 @@ export const POST: APIRoute = async (context) => {
       latitude: exif.latitude ?? null,
       longitude: exif.longitude ?? null,
       altitude: formatAltitude(exif.altitude),
+      hasEmbeddedLiveVideo: Boolean(embeddedVideo),
     });
   } catch (error) {
     return jsonReply(
