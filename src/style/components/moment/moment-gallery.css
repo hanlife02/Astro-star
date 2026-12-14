@@ -1148,7 +1148,7 @@ html.moment-lightbox-open {
   outline-offset: 2px;
 }
 
-/* Floating "+" Studio Trigger (Authenticated Owner Only) */
+/* Floating "+" Studio Trigger */
 .moment-studio-fab {
   position: fixed;
   right: max(1rem, calc((100vw - var(--shell-max)) / 2 + 1rem));
@@ -1170,16 +1170,23 @@ html.moment-lightbox-open {
   cursor: pointer;
   transition:
     transform 0.18s ease,
-    border-color 0.18s ease;
+    border-color 0.18s ease,
+    opacity 0.18s ease;
+}
+
+.moment-studio-fab[data-moment-studio-state="locked"] {
+  opacity: 0.62;
 }
 
 .moment-studio-fab:focus-visible {
+  opacity: 1;
   outline: 2px solid currentColor;
   outline-offset: 3px;
 }
 
 @media (hover: hover) {
   .moment-studio-fab:hover {
+    opacity: 1;
     border-color: var(--line);
     transform: translateY(-2px) scale(1.04);
   }

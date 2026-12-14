@@ -58,13 +58,17 @@ async function startBuiltServer(t) {
 test("built SSR /moment/ page renders pure-photo stream, embeds Apple Photos hover metadata, and merges SQLite mobile uploads", async (t) => {
   const tempDataDir = mkdtempSync(join(tmpdir(), "astro-star-moment-ssr-"));
   const prevDataDir = process.env.MOMENT_DATA_DIR;
+  const prevAdminSecret = process.env.MOMENT_ADMIN_SECRET;
   process.env.MOMENT_DATA_DIR = tempDataDir;
+  process.env.MOMENT_ADMIN_SECRET = "";
   resetMomentStoreCache();
 
   t.after(() => {
     resetMomentStoreCache();
     if (prevDataDir === undefined) delete process.env.MOMENT_DATA_DIR;
     else process.env.MOMENT_DATA_DIR = prevDataDir;
+    if (prevAdminSecret === undefined) delete process.env.MOMENT_ADMIN_SECRET;
+    else process.env.MOMENT_ADMIN_SECRET = prevAdminSecret;
     rmSync(tempDataDir, { recursive: true, force: true });
   });
 
@@ -215,11 +219,30 @@ test("built SSR /moment/ page renders pure-photo stream, embeds Apple Photos hov
     displayHeight: processed.inspected.displayHeight,
     variants: processed.variants,
   });
+  store.savePasskey({
+    credentialId: "passkey-touch-id-demo",
+    publicKeyPem: "-----BEGIN PUBLIC KEY-----\ndemo\n-----END PUBLIC KEY-----",
+    algorithm: -7,
+    signCount: 0,
+    label: "MacBook Touch ID",
+  });
   store.close();
 
   const mergedRes = await fetch(`${baseUrl}/moment/`);
   assert.equal(mergedRes.status, 200);
   const mergedDoc = parse(await mergedRes.text());
+  const lockedFab = findOne(
+    mergedDoc,
+    (node) =>
+      hasClass(node, "moment-studio-fab") &&
+      getAttribute(node, "data-moment-studio-open") !== undefined,
+  );
+  assert.ok(
+    lockedFab,
+    "expected visible .moment-studio-fab upload trigger once a Passkey is bound",
+  );
+  assert.equal(getAttribute(lockedFab, "data-moment-studio-state"), "locked");
+
   const mergedCards = findAll(mergedDoc, (node) =>
     hasClass(node, "moment-card"),
   );

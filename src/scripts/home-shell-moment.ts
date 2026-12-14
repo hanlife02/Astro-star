@@ -941,16 +941,18 @@ export function initHomeShellMomentGallery(): void {
   );
 
   let studioCleanup: (() => void) | null = null;
-  let studioBootPromise: Promise<void> | null = null;
+  let studioBootPromise: Promise<{ open: () => Promise<void> } | null> | null =
+    null;
 
   const ensureStudioLoaded = () => {
     if (studioBootPromise) return studioBootPromise;
     studioBootPromise = import("./home-shell-moment-studio").then(
       ({ MomentStudioController }) => {
-        if (signal.aborted) return;
+        if (signal.aborted) return null;
         const studio = new MomentStudioController();
         studio.mount(gallery);
         studioCleanup = () => studio.destroy();
+        return studio;
       },
     );
     return studioBootPromise;
@@ -963,6 +965,21 @@ export function initHomeShellMomentGallery(): void {
         : "";
     return hash === "#upload" || hash === "#studio";
   };
+
+  gallery.addEventListener(
+    "click",
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest("[data-moment-studio-open]")) {
+        void ensureStudioLoaded().then((studio) => {
+          if (signal.aborted) return;
+          void studio?.open();
+        });
+      }
+    },
+    { signal },
+  );
 
   if (gallery.dataset.momentAuthenticated === "true" || isStudioHashActive()) {
     void ensureStudioLoaded();

@@ -165,10 +165,14 @@ const hasRuntimeDb = existsSync(settings.dbPath);
 let uploadedInputs: MomentItemInput[] = [];
 let isAuthenticated = false;
 let csrfToken: string | null = null;
+let studioEnabled = Boolean(settings.adminSecret);
 
 if (hasRuntimeDb) {
   const store = getMomentStore();
   uploadedInputs = store.listEntries().map(mapUploadedEntryToInput);
+  if (!studioEnabled && store.listPasskeys().length > 0) {
+    studioEnabled = true;
+  }
   const sessionToken = readMomentSessionToken(Astro.request);
   const session = store.getSession(sessionToken);
   if (session) {
@@ -229,6 +233,7 @@ const canonicalUrl = new URL(pageRoutePath, site.site.url).toString();
       columns={archive.columns}
       totalCount={archive.totalCount}
       emptyText="No moments yet."
+      studioEnabled={studioEnabled}
       isAuthenticated={isAuthenticated}
       csrfToken={csrfToken}
     />
