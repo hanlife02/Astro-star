@@ -4,8 +4,11 @@ import {
   readBoundedFormData,
   requireAuthenticatedMomentWrite,
 } from "../../../server/moment/http";
-import { inspectUploadedPhotoBuffer } from "../../../server/moment/media";
-import { MOMENT_MAX_UPLOAD_BYTES } from "../../../server/moment/settings";
+import {
+  inspectLiveVideoBuffer,
+  inspectUploadedPhotoBuffer,
+} from "../../../server/moment/media";
+import { MOMENT_MAX_MULTIPART_BYTES } from "../../../server/moment/settings";
 import { CONTENT_TIME_ZONE } from "../../../utils/content-time-zone";
 import {
   formatAltitude,
@@ -30,6 +33,7 @@ const localInputFormatter = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
   hour: "2-digit",
   minute: "2-digit",
+  second: "2-digit",
   hourCycle: "h23",
   timeZone: CONTENT_TIME_ZONE,
 });
@@ -40,8 +44,8 @@ function formatDateForInput(date: Date): string {
       .formatToParts(date)
       .filter((p) => p.type !== "literal")
       .map((p) => [p.type, p.value]),
-  ) as Record<"year" | "month" | "day" | "hour" | "minute", string>;
-  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+  ) as Record<"year" | "month" | "day" | "hour" | "minute" | "second", string>;
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
 }
 
 export const POST: APIRoute = async (context) => {
@@ -50,11 +54,11 @@ export const POST: APIRoute = async (context) => {
 
   const formData = await readBoundedFormData(
     context.request,
-    MOMENT_MAX_UPLOAD_BYTES + 262_144,
+    MOMENT_MAX_MULTIPART_BYTES,
   );
   if (formData === "too-large") {
     return jsonReply(
-      { message: "Uploaded photo exceeds the 25 MB limit." },
+      { message: "Uploaded media exceeds the 29 MB limit." },
       413,
     );
   }
@@ -63,18 +67,59 @@ export const POST: APIRoute = async (context) => {
   }
 
   const photo = formData.get("photo");
-  if (!(photo instanceof File)) {
-    return jsonReply({ message: "Missing photo file." }, 400);
+  const liveVideo = formData.get("liveVideo");
+  if (!(photo instanceof File) && !(liveVideo instanceof File)) {
+    return jsonReply({ message: "Missing photo or video file." }, 400);
   }
 
   try {
+    let videoDate: Date | null = null;
+    if (liveVideo instanceof File && liveVideo.size > 0) {
+      const videoBuf = Buffer.from(await liveVideo.arrayBuffer());
+      videoDate = inspectLiveVideoBuffer(
+        videoBuf,
+        liveVideo.name,
+        liveVideo.type,
+      ).creationDate;
+    }
+
+    if (!(photo instanceof File)) {
+      const videoName =
+        liveVideo instanceof File ? liveVideo.name : "Live Moment";
+      const stemTitle = videoName
+        .replace(/\.[^.]+$/, "")
+        .replace(/[_-]+/g, " ")
+        .trim();
+      return jsonReply({
+        suggestedTitle: stemTitle || "Moment",
+        takenAt: videoDate ? formatDateForInput(videoDate) : "",
+        device: "",
+        lens: "",
+        iso: "",
+        focalLength: "",
+        ev: "",
+        aperture: "",
+        shutter: "",
+        dimensions: "",
+        megapixels: "",
+        format: "MOV",
+        fileSize:
+          liveVideo instanceof File ? formatFileSize(liveVideo.size) : "",
+        colorSpace: "",
+        hasGps: false,
+        coordinates: "",
+        latitude: null,
+        longitude: null,
+        altitude: "",
+      });
+    }
+
     const buffer = Buffer.from(await photo.arrayBuffer());
     const meta = await inspectUploadedPhotoBuffer(buffer, photo.name);
     const exif = meta.exif;
-    const exifDate = parseExifDateTime(
-      exif.dateTimeOriginal,
-      exif.offsetTimeOriginal,
-    );
+    const resolvedCaptureDate =
+      parseExifDateTime(exif.dateTimeOriginal, exif.offsetTimeOriginal) ??
+      videoDate;
 
     const stemTitle = photo.name
       .replace(/\.[^.]+$/, "")
@@ -83,7 +128,9 @@ export const POST: APIRoute = async (context) => {
 
     return jsonReply({
       suggestedTitle: stemTitle || "Moment",
-      takenAt: exifDate ? formatDateForInput(exifDate) : "",
+      takenAt: resolvedCaptureDate
+        ? formatDateForInput(resolvedCaptureDate)
+        : "",
       device: formatCameraModel(exif.make, exif.model),
       lens: exif.lensModel ?? "",
       iso: formatIso(exif.iso),
