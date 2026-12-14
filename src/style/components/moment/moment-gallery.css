@@ -1901,11 +1901,36 @@ html.moment-lightbox-open {
 .moment-studio-shortcut-box {
   display: flex;
   flex-direction: column;
-  gap: 0.58rem;
+  gap: 0.62rem;
   padding-top: 0.62rem;
   font-size: 0.75rem;
   line-height: 1.5;
   color: color-mix(in srgb, var(--line) 78%, transparent);
+}
+
+.moment-studio-shortcut-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.48rem;
+}
+
+.moment-studio-shortcut-btn {
+  min-height: 2.5rem;
+  font-size: 0.84rem;
+}
+
+.moment-studio-shortcut-btn--secondary {
+  background: color-mix(in srgb, var(--line) 7%, var(--paper));
+  color: var(--line);
+  border-color: color-mix(in srgb, var(--line) 28%, transparent);
+}
+
+.moment-studio-shortcut-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.75rem;
 }
 
 .moment-studio-shortcut-steps {

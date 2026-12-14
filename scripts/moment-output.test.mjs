@@ -344,6 +344,29 @@ test("built SSR /moment/ page renders pure-photo stream, embeds Apple Photos hov
     `${baseUrl}/api/moment/media/..%2Fmoments.sqlite`,
   );
   assert.equal(traversalRes.status, 404);
+
+  const shortcutRes = await fetch(
+    `${baseUrl}/api/moment/moment-upload.shortcut`,
+  );
+  assert.equal(shortcutRes.status, 200);
+  assert.equal(
+    shortcutRes.headers.get("content-type"),
+    "application/x-shortcuts",
+  );
+  assert.match(
+    shortcutRes.headers.get("content-disposition") ?? "",
+    /Moment Upload\.shortcut/,
+  );
+  const shortcutBytes = Buffer.from(await shortcutRes.arrayBuffer());
+  assert.ok(
+    shortcutBytes.byteLength > 10_000,
+    "expected Apple-signed .shortcut archive payload",
+  );
+  assert.equal(
+    shortcutBytes.subarray(0, 4).toString("ascii"),
+    "AEA1",
+    "expected Apple Encrypted Archive (AEA1) signed shortcut header",
+  );
 });
 
 test("moment page integration preserves lazy module loading, sitemap registration, and branch-sync guards", () => {
