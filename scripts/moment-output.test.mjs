@@ -104,6 +104,10 @@ test("built SSR /moment/ page renders pure-photo stream, embeds Apple Photos hov
     "moment-year-section",
     "moment-year-header",
     "moment-year-title",
+    "moment-timeline",
+    "moment-month-group",
+    "moment-month-header",
+    "moment-month-label",
     "content-toc",
     "moment-filters",
     "moment-card-bar",
@@ -118,28 +122,10 @@ test("built SSR /moment/ page renders pure-photo stream, embeds Apple Photos hov
     );
   }
 
-  const monthGroups = findAll(document, (node) =>
-    hasClass(node, "moment-month-group"),
-  );
-  assert.ok(
-    monthGroups.length >= 1,
-    "expected chronological Year-Month timeline groups",
-  );
-  const monthLabels = findAll(document, (node) =>
-    hasClass(node, "moment-month-label"),
-  ).map((node) => getText(node).trim());
-  assert.equal(monthLabels.length, monthGroups.length);
-  for (let i = 1; i < monthLabels.length; i += 1) {
-    assert.ok(
-      monthLabels[i - 1] >= monthLabels[i],
-      `expected newest month group first (${monthLabels[i - 1]} >= ${monthLabels[i]})`,
-    );
-  }
-
   const masonryCols = findAll(document, (node) =>
     hasClass(node, "moment-masonry-col"),
   );
-  assert.ok(masonryCols.length >= 1, "expected balanced Masonry columns");
+  assert.equal(masonryCols.length, 3, "expected 3 balanced Masonry columns");
 
   const cards = findAll(document, (node) => hasClass(node, "moment-card"));
   assert.equal(cards.length, 6);
