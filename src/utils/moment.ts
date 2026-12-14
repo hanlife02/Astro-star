@@ -55,9 +55,11 @@ export interface MomentItemInput extends MomentFrontmatterMetadata {
   body?: string;
   date: Date | null;
   hasTime?: boolean;
+  createdAtMs?: number;
   image: ImageMetadata | string;
   srcSet?: string;
   fullSrc: string;
+  liveVideoSrc?: string;
   removable?: boolean;
   width?: number;
   height?: number;
@@ -100,14 +102,26 @@ export interface MomentItem {
   image: ImageMetadata | string;
   srcSet?: string;
   fullSrc: string;
+  liveVideoSrc?: string;
   removable?: boolean;
   width?: number;
   height?: number;
 }
 
+export interface MomentMonthGroup {
+  key: string;
+  year: string;
+  month: string;
+  label: string;
+  count: number;
+  items: MomentItem[];
+  columns: MomentItem[][];
+}
+
 export interface MomentArchive {
   items: MomentItem[];
   columns: MomentItem[][];
+  groups: MomentMonthGroup[];
   totalCount: number;
 }
 
@@ -131,7 +145,7 @@ function hasTimeInInput(value?: string | Date): boolean {
   );
 }
 
-/** Parse EXIF `YYYY:MM:DD HH:MM:SS` (+ optional offset) into a valid Date. */
+/** Parse EXIF `YYYY:MM:DD HH:MM:SS` or ISO-8601 (+ optional offset) into a valid Date. */
 export function parseExifDateTime(
   exifDateTime?: string,
   offsetTime?: string,
@@ -139,15 +153,23 @@ export function parseExifDateTime(
   if (!exifDateTime) return null;
   const trimmed = exifDateTime.trim();
   const match = trimmed.match(
-    /^(\d{4}):(\d{2}):(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/,
+    /^(\d{4})[:-](\d{2})[:-](\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?)?$/i,
   );
   if (!match) return null;
 
-  const [, y, m, d, hh = "00", mm = "00", ss = "00"] = match;
-  const cleanOffset = offsetTime?.trim();
-  if (cleanOffset && /^[+-]\d{2}:\d{2}$/.test(cleanOffset)) {
-    const parsed = new Date(`${y}-${m}-${d}T${hh}:${mm}:${ss}${cleanOffset}`);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  const [, y, m, d, hh = "00", mm = "00", ss = "00", inlineTz] = match;
+  const rawTz = inlineTz ?? offsetTime?.trim();
+  if (rawTz) {
+    const normalizedTz =
+      rawTz.toUpperCase() === "Z"
+        ? "Z"
+        : rawTz.replace(/^([+-]\d{2})(\d{2})$/, "$1:$2");
+    if (normalizedTz === "Z" || /^[+-]\d{2}:\d{2}$/.test(normalizedTz)) {
+      const parsed = new Date(
+        `${y}-${m}-${d}T${hh}:${mm}:${ss}${normalizedTz}`,
+      );
+      return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
   }
 
   return parseContentLocalDateString(`${y}-${m}-${d} ${hh}:${mm}:${ss}`);
@@ -516,6 +538,7 @@ export function resolveMomentAspect(
 export function assignMomentMasonryLayout(
   items: readonly MomentItem[],
   maxColumns = 3,
+  preserveOrderIndex = false,
 ): { items: MomentItem[]; columns: MomentItem[][] } {
   if (items.length === 0) {
     return { items: [], columns: [] };
@@ -526,7 +549,7 @@ export function assignMomentMasonryLayout(
   const columnHeights = new Array<number>(columnCount).fill(0);
   const arranged: MomentItem[] = [];
 
-  items.forEach((item, orderIndex) => {
+  items.forEach((item, localIndex) => {
     let targetCol = 0;
     for (let col = 1; col < columnCount; col += 1) {
       if (columnHeights[col] < columnHeights[targetCol] - 1e-6) {
@@ -542,7 +565,7 @@ export function assignMomentMasonryLayout(
 
     const placed: MomentItem = {
       ...item,
-      orderIndex,
+      orderIndex: preserveOrderIndex ? item.orderIndex : localIndex,
       columnIndex: targetCol,
     };
     columns[targetCol].push(placed);
@@ -550,6 +573,61 @@ export function assignMomentMasonryLayout(
   });
 
   return { items: arranged, columns };
+}
+
+/**
+ * Group chronologically sorted Moment items by Year-Month (`YYYY.MM`) in the
+ * site time zone, assigning balanced Masonry columns per group while preserving
+ * each item's global `orderIndex` for Lightbox navigation.
+ */
+export function groupMomentItemsByMonth(
+  items: readonly MomentItem[],
+  maxColumns = 3,
+): MomentMonthGroup[] {
+  if (items.length === 0) return [];
+
+  const buckets = new Map<
+    string,
+    { year: string; month: string; label: string; items: MomentItem[] }
+  >();
+
+  for (const item of items) {
+    let key = "undated";
+    let year = "";
+    let month = "";
+    let label = "Undated";
+    if (item.date && !Number.isNaN(item.date.getTime())) {
+      const dateKey = getContentDateKey(item.date); // YYYY-MM-DD
+      year = dateKey.slice(0, 4);
+      month = dateKey.slice(5, 7);
+      key = `${year}-${month}`;
+      label = `${year}.${month}`;
+    }
+
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { year, month, label, items: [] };
+      buckets.set(key, bucket);
+    }
+    bucket.items.push(item);
+  }
+
+  return Array.from(buckets.entries()).map(([key, bucket]) => {
+    const { items: laidOutItems, columns } = assignMomentMasonryLayout(
+      bucket.items,
+      maxColumns,
+      true,
+    );
+    return {
+      key,
+      year: bucket.year,
+      month: bucket.month,
+      label: bucket.label,
+      count: laidOutItems.length,
+      items: laidOutItems,
+      columns,
+    };
+  });
 }
 
 function parseExplicitDimensionPair(
@@ -575,6 +653,9 @@ export function buildMomentArchive(
       b.date && !Number.isNaN(b.date.getTime()) ? b.date.getTime() : -1;
 
     if (bTime !== aTime) return bTime - aTime;
+    const aCreated = a.createdAtMs ?? -1;
+    const bCreated = b.createdAtMs ?? -1;
+    if (bCreated !== aCreated) return bCreated - aCreated;
     return a.id.localeCompare(b.id, "en-US");
   });
 
@@ -629,7 +710,7 @@ export function buildMomentArchive(
     const format = (entry.format?.trim() || localMeta?.format || "").trim();
 
     const badges: string[] = [];
-    if (entry.livePhoto) badges.push("LIVE");
+    if (entry.livePhoto || entry.liveVideoSrc) badges.push("LIVE");
     if (entry.hdr) badges.push("HDR");
     if (entry.raw || /^(?:pro)?raw$|^dng$/i.test(format)) {
       badges.push(/^proraw$/i.test(format) ? "ProRAW" : "RAW");
@@ -696,6 +777,7 @@ export function buildMomentArchive(
       image: entry.image,
       srcSet: entry.srcSet,
       fullSrc: entry.fullSrc,
+      liveVideoSrc: entry.liveVideoSrc || undefined,
       removable: Boolean(entry.removable),
       width: aspectWidth,
       height: aspectHeight,
@@ -703,10 +785,12 @@ export function buildMomentArchive(
   });
 
   const { items, columns } = assignMomentMasonryLayout(baseItems);
+  const groups = groupMomentItemsByMonth(items);
 
   return {
     items,
     columns,
+    groups,
     totalCount: items.length,
   };
 }

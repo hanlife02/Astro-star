@@ -7,7 +7,9 @@ import { site } from "../../config/site";
 
 export const MOMENT_SESSION_COOKIE = "moment_admin_session";
 export const MOMENT_SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days
-export const MOMENT_MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MOMENT_MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB per photo
+export const MOMENT_MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB per live video
+export const MOMENT_MAX_MULTIPART_BYTES = 29 * 1024 * 1024; // Fits under 30m reverse proxy limit
 
 export interface MomentRuntimeSettings {
   adminSecret: string | undefined;
@@ -161,6 +163,13 @@ export function readMomentSessionToken(request: Request): string | null {
     }
   }
   return null;
+}
+
+export function readMomentBearerToken(request: Request): string | null {
+  const auth = request.headers.get("authorization");
+  if (!auth) return null;
+  const match = auth.trim().match(/^Bearer\s+([A-Za-z0-9_-]{32,128})$/i);
+  return match ? match[1] : null;
 }
 
 export function buildMomentSessionCookie(

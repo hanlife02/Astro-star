@@ -2,6 +2,18 @@ type HomeShellMomentWindow = Window & {
   __homeShellMomentGalleryCleanup?: () => void;
 };
 
+export interface MomentEditableEntry {
+  id: string;
+  title: string;
+  caption: string;
+  dateIso: string;
+  location: string;
+  album: string;
+  featured: boolean;
+  livePhoto: boolean;
+  liveVideoSrc: string;
+}
+
 interface MomentLightboxMeta {
   id?: string;
   removable?: boolean;
@@ -27,6 +39,7 @@ interface MomentLightboxMeta {
   badges?: string[];
   album?: string;
   featured?: boolean;
+  liveVideoSrc?: string;
 }
 
 const LIGHTBOX_ID = "moment-lightbox";
@@ -164,6 +177,14 @@ function createLightbox() {
   const actions = document.createElement("div");
   actions.className = "moment-lightbox-actions";
 
+  const editButton = document.createElement("button");
+  editButton.type = "button";
+  editButton.className = "moment-lightbox-edit";
+  editButton.hidden = true;
+  editButton.setAttribute("aria-label", "Edit photo details");
+  editButton.dataset.momentLightboxEdit = "true";
+  editButton.textContent = "Edit";
+
   const deleteButton = document.createElement("button");
   deleteButton.type = "button";
   deleteButton.className = "moment-lightbox-delete";
@@ -196,7 +217,7 @@ function createLightbox() {
   closeIcon.setAttribute("aria-hidden", "true");
   closeButton.append(closeIcon);
 
-  actions.append(deleteButton, infoButton, closeButton);
+  actions.append(editButton, deleteButton, infoButton, closeButton);
   top.append(counter, actions);
 
   const stage = document.createElement("div");
@@ -216,11 +237,53 @@ function createLightbox() {
   const figure = document.createElement("figure");
   figure.className = "moment-lightbox-figure";
 
+  const mediaFrame = document.createElement("div");
+  mediaFrame.className = "moment-lightbox-media-frame";
+  mediaFrame.dataset.momentLightboxMediaFrame = "true";
+
   const image = document.createElement("img");
   image.className = "moment-lightbox-image";
   image.decoding = "async";
   image.alt = "";
-  figure.append(image);
+
+  const video = document.createElement("video");
+  video.className = "moment-lightbox-video";
+  video.hidden = true;
+  video.setAttribute("playsinline", "");
+  video.setAttribute("webkit-playsinline", "");
+  video.setAttribute("preload", "none");
+  video.dataset.momentLightboxVideo = "true";
+
+  const liveControls = document.createElement("div");
+  liveControls.className = "moment-lightbox-live-controls";
+  liveControls.hidden = true;
+  liveControls.dataset.momentLightboxLiveControls = "true";
+
+  const liveToggleBtn = document.createElement("button");
+  liveToggleBtn.type = "button";
+  liveToggleBtn.className = "moment-lightbox-live-btn";
+  liveToggleBtn.setAttribute("aria-label", "Play Live Photo");
+  liveToggleBtn.setAttribute("aria-pressed", "false");
+  liveToggleBtn.dataset.momentLightboxLiveToggle = "true";
+
+  const liveRings = document.createElement("span");
+  liveRings.className = "moment-live-rings";
+  liveRings.setAttribute("aria-hidden", "true");
+  const liveLabel = document.createElement("span");
+  liveLabel.textContent = "LIVE";
+  liveToggleBtn.append(liveRings, liveLabel);
+
+  const liveMuteBtn = document.createElement("button");
+  liveMuteBtn.type = "button";
+  liveMuteBtn.className = "moment-lightbox-mute-btn";
+  liveMuteBtn.setAttribute("aria-label", "Mute Live Photo audio");
+  liveMuteBtn.setAttribute("aria-pressed", "false");
+  liveMuteBtn.dataset.momentLightboxLiveMute = "true";
+  liveMuteBtn.textContent = "🔊";
+
+  liveControls.append(liveToggleBtn, liveMuteBtn);
+  mediaFrame.append(image, video, liveControls);
+  figure.append(mediaFrame);
 
   const nextButton = document.createElement("button");
   nextButton.type = "button";
@@ -354,10 +417,137 @@ export function initHomeShellMomentGallery(): void {
 
   let triggers: HTMLButtonElement[] = [];
   let activeIndex = -1;
+  let activeMeta: MomentLightboxMeta | null = null;
   let inspectorVisible = true;
   let touchStartX = 0;
   let touchStartY = 0;
   let hasContentForInspector = false;
+  let lightboxLiveMuted = false;
+  let lightboxLongPressTimer = 0;
+  let lightboxLongPressTriggered = false;
+  let activeCardHoverTimer = 0;
+  let activeCardLiveHost: {
+    card: HTMLElement;
+    video: HTMLVideoElement;
+  } | null = null;
+
+  const stopCardLivePreview = () => {
+    window.clearTimeout(activeCardHoverTimer);
+    activeCardHoverTimer = 0;
+    if (!activeCardLiveHost) return;
+    const { card, video } = activeCardLiveHost;
+    activeCardLiveHost = null;
+    delete card.dataset.livePlaying;
+    if (typeof video.pause === "function") video.pause();
+    try {
+      video.currentTime = 0;
+    } catch {}
+  };
+
+  const stopLightboxLiveVideo = (clearSrc = false) => {
+    window.clearTimeout(lightboxLongPressTimer);
+    lightboxLongPressTimer = 0;
+    const lightbox = document.getElementById(LIGHTBOX_ID);
+    if (!(lightbox instanceof HTMLElement)) return;
+    const mediaFrame = lightbox.querySelector(
+      "[data-moment-lightbox-media-frame='true']",
+    );
+    const video = lightbox.querySelector("[data-moment-lightbox-video='true']");
+    const liveToggle = lightbox.querySelector(
+      "[data-moment-lightbox-live-toggle='true']",
+    );
+    if (mediaFrame instanceof HTMLElement) {
+      delete mediaFrame.dataset.livePlaying;
+    }
+    if (liveToggle instanceof HTMLButtonElement) {
+      liveToggle.setAttribute("aria-pressed", "false");
+    }
+    if (video && typeof (video as HTMLVideoElement).pause === "function") {
+      const vid = video as HTMLVideoElement;
+      vid.pause();
+      try {
+        vid.currentTime = 0;
+      } catch {}
+      vid.hidden = true;
+      if (clearSrc) {
+        vid.removeAttribute("src");
+        if (typeof vid.load === "function") vid.load();
+      }
+    }
+  };
+
+  const syncLightboxMuteButton = (lightbox: HTMLElement) => {
+    const muteBtn = lightbox.querySelector(
+      "[data-moment-lightbox-live-mute='true']",
+    );
+    if (muteBtn instanceof HTMLButtonElement) {
+      muteBtn.setAttribute(
+        "aria-pressed",
+        lightboxLiveMuted ? "true" : "false",
+      );
+      muteBtn.setAttribute(
+        "aria-label",
+        lightboxLiveMuted ? "Unmute Live Photo audio" : "Mute Live Photo audio",
+      );
+      muteBtn.textContent = lightboxLiveMuted ? "🔇" : "🔊";
+    }
+  };
+
+  const playLightboxLiveVideo = (preferMuted = lightboxLiveMuted) => {
+    const lightbox = document.getElementById(LIGHTBOX_ID);
+    if (!(lightbox instanceof HTMLElement)) return;
+    const liveSrc = activeMeta?.liveVideoSrc?.trim() || "";
+    if (!liveSrc) return;
+    const mediaFrame = lightbox.querySelector(
+      "[data-moment-lightbox-media-frame='true']",
+    );
+    const video = lightbox.querySelector(
+      "[data-moment-lightbox-video='true']",
+    ) as HTMLVideoElement | null;
+    const liveToggle = lightbox.querySelector(
+      "[data-moment-lightbox-live-toggle='true']",
+    );
+    if (!video || typeof video.play !== "function") return;
+
+    if (lightbox.dataset.lightboxZoom === "actual") {
+      lightbox.dataset.lightboxZoom = "fit";
+    }
+
+    if (video.getAttribute("src") !== liveSrc) {
+      video.src = liveSrc;
+    }
+    video.hidden = false;
+    video.muted = preferMuted;
+    try {
+      video.currentTime = 0;
+    } catch {}
+
+    video.onplaying = () => {
+      if (mediaFrame instanceof HTMLElement) {
+        mediaFrame.dataset.livePlaying = "true";
+      }
+      if (liveToggle instanceof HTMLButtonElement) {
+        liveToggle.setAttribute("aria-pressed", "true");
+      }
+    };
+    video.onended = () => {
+      stopLightboxLiveVideo(false);
+    };
+
+    const playPromise = video.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      void playPromise.catch(() => {
+        if (!video.muted) {
+          lightboxLiveMuted = true;
+          video.muted = true;
+          syncLightboxMuteButton(lightbox);
+          void video.play().catch(() => stopLightboxLiveVideo(false));
+        } else {
+          stopLightboxLiveVideo(false);
+        }
+      });
+    }
+  };
 
   const isLightboxOpen = () => {
     const lightbox = document.getElementById(LIGHTBOX_ID);
@@ -427,6 +617,7 @@ export function initHomeShellMomentGallery(): void {
         if ("scrollLeft" in figure) figure.scrollLeft = 0;
       }
     } else {
+      stopLightboxLiveVideo(false);
       syncLightboxZoomCapability(lightbox, image);
       lightbox.dataset.lightboxZoom = "actual";
     }
@@ -460,6 +651,9 @@ export function initHomeShellMomentGallery(): void {
     activeIndex = normalizedIndex;
     const trigger = triggers[normalizedIndex];
     const meta = parseTriggerMeta(trigger);
+    activeMeta = meta;
+
+    stopLightboxLiveVideo(true);
 
     const image = lightbox.querySelector(".moment-lightbox-image");
     const counterText = lightbox.querySelector(
@@ -484,17 +678,35 @@ export function initHomeShellMomentGallery(): void {
     const coordsEl = lightbox.querySelector("[data-moment-exif-coords]");
     const prevButton = lightbox.querySelector("[data-moment-lightbox-prev]");
     const nextButton = lightbox.querySelector("[data-moment-lightbox-next]");
+    const editBtn = lightbox.querySelector(
+      "[data-moment-lightbox-edit='true']",
+    );
     const deleteBtn = lightbox.querySelector(
       "[data-moment-lightbox-delete='true']",
     );
+    const liveControls = lightbox.querySelector(
+      "[data-moment-lightbox-live-controls='true']",
+    );
+
+    const canManageEntry =
+      gallery.dataset.momentAuthenticated === "true" &&
+      Boolean(meta.removable && meta.id);
+
+    if (editBtn instanceof HTMLButtonElement) {
+      editBtn.hidden = !canManageEntry;
+      editBtn.dataset.entryId = meta.id ?? "";
+    }
 
     if (deleteBtn instanceof HTMLButtonElement) {
-      const canDelete =
-        gallery.dataset.momentAuthenticated === "true" &&
-        Boolean(meta.removable && meta.id);
-      deleteBtn.hidden = !canDelete;
+      deleteBtn.hidden = !canManageEntry;
       deleteBtn.dataset.entryId = meta.id ?? "";
     }
+
+    const hasPlayableLive = Boolean(meta.liveVideoSrc?.trim());
+    if (liveControls instanceof HTMLElement) {
+      liveControls.hidden = !hasPlayableLive;
+    }
+    syncLightboxMuteButton(lightbox);
 
     resetLightboxZoom(lightbox);
 
@@ -675,6 +887,7 @@ export function initHomeShellMomentGallery(): void {
 
     const finishClose = () => {
       closeLightboxTimer = 0;
+      stopLightboxLiveVideo(true);
       resetLightboxZoom(lightbox);
       lightbox.hidden = true;
       lightbox.dataset.lightboxState = "closed";
@@ -682,6 +895,7 @@ export function initHomeShellMomentGallery(): void {
       lastFocusedElement = null;
       triggers = [];
       activeIndex = -1;
+      activeMeta = null;
     };
 
     if (prefersReducedMotion()) {
@@ -760,6 +974,97 @@ export function initHomeShellMomentGallery(): void {
     }
   }
 
+  // On-demand Live Photo preview on desktop mouse hover (zero eager video fetches)
+  gallery.addEventListener(
+    "pointerover",
+    (event) => {
+      if (
+        typeof PointerEvent === "undefined" ||
+        !(event instanceof PointerEvent) ||
+        event.pointerType !== "mouse" ||
+        prefersReducedMotion()
+      ) {
+        return;
+      }
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const trigger = target.closest(
+        "[data-moment-open][data-moment-live-src]",
+      );
+      if (!(trigger instanceof HTMLButtonElement)) return;
+      const card = trigger.closest("[data-moment-card]");
+      if (!(card instanceof HTMLElement)) return;
+      if (activeCardLiveHost?.card === card) return;
+
+      const liveSrc = trigger.dataset.momentLiveSrc?.trim() || "";
+      if (!liveSrc) return;
+
+      stopCardLivePreview();
+      activeCardHoverTimer = window.setTimeout(() => {
+        activeCardHoverTimer = 0;
+        const aperture = trigger.querySelector(".moment-card-aperture");
+        if (!(aperture instanceof HTMLElement)) return;
+        let video = aperture.querySelector<HTMLVideoElement>(
+          "video.moment-card-live-video",
+        );
+        if (!video) {
+          video = document.createElement("video");
+          video.className = "moment-card-live-video";
+          video.muted = true;
+          video.playsInline = true;
+          video.setAttribute("muted", "");
+          video.setAttribute("playsinline", "");
+          video.setAttribute("webkit-playsinline", "");
+          video.preload = "auto";
+          video.src = liveSrc;
+          aperture.append(video);
+        }
+        activeCardLiveHost = { card, video };
+        video.onplaying = () => {
+          if (activeCardLiveHost?.card === card) {
+            card.dataset.livePlaying = "true";
+          }
+        };
+        video.onended = () => {
+          if (activeCardLiveHost?.card === card) {
+            delete card.dataset.livePlaying;
+            try {
+              video.currentTime = 0;
+            } catch {}
+          }
+        };
+        try {
+          video.currentTime = 0;
+        } catch {}
+        void video.play().catch(() => {
+          stopCardLivePreview();
+        });
+      }, 180);
+    },
+    { signal },
+  );
+
+  gallery.addEventListener(
+    "pointerout",
+    (event) => {
+      if (
+        typeof PointerEvent === "undefined" ||
+        !(event instanceof PointerEvent) ||
+        event.pointerType !== "mouse"
+      ) {
+        return;
+      }
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const card = target.closest("[data-moment-card]");
+      if (!(card instanceof HTMLElement)) return;
+      const related = event.relatedTarget;
+      if (related instanceof Node && card.contains(related)) return;
+      stopCardLivePreview();
+    },
+    { signal },
+  );
+
   gallery.addEventListener(
     "click",
     (event) => {
@@ -768,6 +1073,7 @@ export function initHomeShellMomentGallery(): void {
 
       const openButton = target.closest("[data-moment-open]");
       if (openButton instanceof HTMLButtonElement) {
+        stopCardLivePreview();
         openLightbox(openButton);
       }
     },
@@ -787,6 +1093,58 @@ export function initHomeShellMomentGallery(): void {
 
       if (target.closest("[data-moment-lightbox-info-toggle='true']")) {
         toggleInspector();
+        return;
+      }
+
+      if (target.closest("[data-moment-lightbox-live-toggle='true']")) {
+        const lightbox = document.getElementById(LIGHTBOX_ID);
+        const mediaFrame = lightbox?.querySelector(
+          "[data-moment-lightbox-media-frame='true']",
+        );
+        if (
+          mediaFrame instanceof HTMLElement &&
+          mediaFrame.dataset.livePlaying === "true"
+        ) {
+          stopLightboxLiveVideo(false);
+        } else {
+          playLightboxLiveVideo(lightboxLiveMuted);
+        }
+        return;
+      }
+
+      if (target.closest("[data-moment-lightbox-live-mute='true']")) {
+        lightboxLiveMuted = !lightboxLiveMuted;
+        const lightbox = document.getElementById(LIGHTBOX_ID);
+        if (lightbox instanceof HTMLElement) {
+          syncLightboxMuteButton(lightbox);
+          const video = lightbox.querySelector(
+            "[data-moment-lightbox-video='true']",
+          ) as HTMLVideoElement | null;
+          if (video) {
+            video.muted = lightboxLiveMuted;
+          }
+        }
+        return;
+      }
+
+      const editBtn = target.closest("[data-moment-lightbox-edit='true']");
+      if (editBtn instanceof HTMLButtonElement && activeMeta?.id) {
+        const editableEntry: MomentEditableEntry = {
+          id: activeMeta.id,
+          title: activeMeta.title ?? "",
+          caption: activeMeta.caption ?? "",
+          dateIso: activeMeta.dateIso ?? "",
+          location: activeMeta.location ?? "",
+          album: activeMeta.album ?? "",
+          featured: Boolean(activeMeta.featured),
+          livePhoto: Boolean(activeMeta.badges?.includes("LIVE")),
+          liveVideoSrc: activeMeta.liveVideoSrc ?? "",
+        };
+        closeLightbox();
+        void ensureStudioLoaded().then((studio) => {
+          if (signal.aborted) return;
+          void studio?.openEdit(editableEntry);
+        });
         return;
       }
 
@@ -832,6 +1190,10 @@ export function initHomeShellMomentGallery(): void {
       }
 
       if (target.closest(".moment-lightbox-image")) {
+        if (lightboxLongPressTriggered) {
+          lightboxLongPressTriggered = false;
+          return;
+        }
         toggleLightboxZoom();
       }
     },
@@ -911,6 +1273,33 @@ export function initHomeShellMomentGallery(): void {
       }
       touchStartX = event.touches[0].clientX;
       touchStartY = event.touches[0].clientY;
+      lightboxLongPressTriggered = false;
+      if (
+        activeMeta?.liveVideoSrc &&
+        target.closest(".moment-lightbox-media-frame") &&
+        !target.closest("button")
+      ) {
+        window.clearTimeout(lightboxLongPressTimer);
+        lightboxLongPressTimer = window.setTimeout(() => {
+          lightboxLongPressTimer = 0;
+          lightboxLongPressTriggered = true;
+          playLightboxLiveVideo(lightboxLiveMuted);
+        }, 260);
+      }
+    },
+    { passive: true, signal },
+  );
+
+  document.addEventListener(
+    "touchmove",
+    (event) => {
+      if (!lightboxLongPressTimer || event.touches.length !== 1) return;
+      const dx = Math.abs(event.touches[0].clientX - touchStartX);
+      const dy = Math.abs(event.touches[0].clientY - touchStartY);
+      if (dx > 12 || dy > 12) {
+        window.clearTimeout(lightboxLongPressTimer);
+        lightboxLongPressTimer = 0;
+      }
     },
     { passive: true, signal },
   );
@@ -918,6 +1307,12 @@ export function initHomeShellMomentGallery(): void {
   document.addEventListener(
     "touchend",
     (event) => {
+      window.clearTimeout(lightboxLongPressTimer);
+      lightboxLongPressTimer = 0;
+      if (lightboxLongPressTriggered) {
+        stopLightboxLiveVideo(false);
+        return;
+      }
       if (!isLightboxOpen() || event.changedTouches.length !== 1) return;
       const target = event.target;
       if (!(target instanceof Element) || !target.closest(`#${LIGHTBOX_ID}`)) {
@@ -941,8 +1336,10 @@ export function initHomeShellMomentGallery(): void {
   );
 
   let studioCleanup: (() => void) | null = null;
-  let studioBootPromise: Promise<{ open: () => Promise<void> } | null> | null =
-    null;
+  let studioBootPromise: Promise<{
+    open: () => Promise<void>;
+    openEdit: (entry: MomentEditableEntry) => Promise<void>;
+  } | null> | null = null;
 
   const ensureStudioLoaded = () => {
     if (studioBootPromise) return studioBootPromise;
@@ -997,6 +1394,8 @@ export function initHomeShellMomentGallery(): void {
 
   browserWindow.__homeShellMomentGalleryCleanup = () => {
     controller.abort();
+    stopCardLivePreview();
+    stopLightboxLiveVideo(true);
     studioCleanup?.();
     studioCleanup = null;
     window.clearTimeout(closeLightboxTimer);
@@ -1004,6 +1403,7 @@ export function initHomeShellMomentGallery(): void {
     lastFocusedElement = null;
     triggers = [];
     activeIndex = -1;
+    activeMeta = null;
     document.documentElement.classList.remove("moment-lightbox-open");
     document.getElementById(LIGHTBOX_ID)?.remove();
   };
