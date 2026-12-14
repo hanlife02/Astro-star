@@ -304,6 +304,23 @@ test("built SSR /moment/ page renders pure-photo stream, embeds Apple Photos hov
     "expected visible .moment-live-pill badge on Live Photo card",
   );
 
+  const cardEditBtn = findOne(mergedCards[0], (node) =>
+    hasClass(node, "moment-card-edit-btn"),
+  );
+  assert.ok(
+    cardEditBtn,
+    "expected owner .moment-card-edit-btn on uploaded SQLite photo card",
+  );
+  assert.equal(
+    getAttribute(cardEditBtn, "data-moment-card-edit"),
+    processed.entryId,
+  );
+  assert.equal(
+    findAll(mergedDoc, (node) => hasClass(node, "moment-card-edit-btn")).length,
+    1,
+    "static git template cards must not render uploaded-entry edit buttons",
+  );
+
   const mediaRes = await fetch(
     `${baseUrl}/api/moment/media/${processed.variants[0].filename}`,
   );

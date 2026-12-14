@@ -88,10 +88,25 @@ export interface UpdateUploadedMomentPatch {
   takenAtMs?: number;
   hasTime?: boolean;
   location?: string;
-  album?: string;
-  featured?: boolean;
+  coordinates?: string;
+  altitude?: string;
+  device?: string;
+  lens?: string;
+  iso?: string;
+  focalLength?: string;
+  ev?: string;
+  aperture?: string;
+  shutter?: string;
+  format?: string;
+  colorSpace?: string;
+  hdr?: boolean;
   livePhoto?: boolean;
   liveVideoFilename?: string;
+  raw?: boolean;
+  mode?: string;
+  album?: string;
+  featured?: boolean;
+  aspect?: StoredUploadedMomentEntry["aspect"];
 }
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -663,10 +678,38 @@ export function openMomentStore(dbPath: string) {
         patch.hasTime !== undefined ? patch.hasTime : previous.hasTime;
       const nextLocation =
         patch.location !== undefined ? patch.location : previous.location;
+      const nextCoordinates =
+        patch.coordinates !== undefined
+          ? patch.coordinates
+          : previous.coordinates;
+      const nextAltitude =
+        patch.altitude !== undefined ? patch.altitude : previous.altitude;
+      const nextDevice =
+        patch.device !== undefined ? patch.device : previous.device;
+      const nextLens = patch.lens !== undefined ? patch.lens : previous.lens;
+      const nextIso = patch.iso !== undefined ? patch.iso : previous.iso;
+      const nextFocalLength =
+        patch.focalLength !== undefined
+          ? patch.focalLength
+          : previous.focalLength;
+      const nextEv = patch.ev !== undefined ? patch.ev : previous.ev;
+      const nextAperture =
+        patch.aperture !== undefined ? patch.aperture : previous.aperture;
+      const nextShutter =
+        patch.shutter !== undefined ? patch.shutter : previous.shutter;
+      const nextFormat =
+        patch.format !== undefined ? patch.format : previous.format;
+      const nextColorSpace =
+        patch.colorSpace !== undefined ? patch.colorSpace : previous.colorSpace;
+      const nextHdr = patch.hdr !== undefined ? patch.hdr : previous.hdr;
+      const nextRaw = patch.raw !== undefined ? patch.raw : previous.raw;
+      const nextMode = patch.mode !== undefined ? patch.mode : previous.mode;
       const nextAlbum =
         patch.album !== undefined ? patch.album : previous.album;
       const nextFeatured =
         patch.featured !== undefined ? patch.featured : previous.featured;
+      const nextAspect =
+        patch.aspect !== undefined ? patch.aspect : previous.aspect;
       const nextLiveVideoFilename =
         patch.liveVideoFilename !== undefined
           ? patch.liveVideoFilename
@@ -679,7 +722,11 @@ export function openMomentStore(dbPath: string) {
       db.prepare(
         `UPDATE moment_entries
          SET title = ?, alt = ?, caption = ?, taken_at_ms = ?, has_time = ?,
-             location = ?, album = ?, featured = ?, live_photo = ?, live_video_filename = ?
+             location = ?, coordinates = ?, altitude = ?,
+             device = ?, lens = ?, iso = ?, focal_length = ?, ev = ?, aperture = ?, shutter = ?,
+             format = ?, color_space = ?, hdr = ?, raw = ?, mode = ?,
+             album = ?, featured = ?, aspect = ?,
+             live_photo = ?, live_video_filename = ?
          WHERE id = ?`,
       ).run(
         nextTitle,
@@ -688,8 +735,23 @@ export function openMomentStore(dbPath: string) {
         nextTakenAtMs,
         nextHasTime ? 1 : 0,
         nextLocation,
+        nextCoordinates,
+        nextAltitude,
+        nextDevice,
+        nextLens,
+        nextIso,
+        nextFocalLength,
+        nextEv,
+        nextAperture,
+        nextShutter,
+        nextFormat,
+        nextColorSpace,
+        nextHdr ? 1 : 0,
+        nextRaw ? 1 : 0,
+        nextMode,
         nextAlbum,
         nextFeatured ? 1 : 0,
+        nextAspect,
         nextLivePhoto ? 1 : 0,
         nextLiveVideoFilename,
         id,
