@@ -23,6 +23,13 @@ export interface StoredChallengeRow {
   expiresAt: number;
 }
 
+export interface StoredApiTokenRow {
+  id: string;
+  label: string;
+  createdAt: number;
+  lastUsedAt: number;
+}
+
 export interface MomentMediaVariant {
   width: number;
   filename: string;
@@ -55,6 +62,7 @@ export interface StoredUploadedMomentEntry {
   colorSpace: string;
   hdr: boolean;
   livePhoto: boolean;
+  liveVideoFilename: string;
   raw: boolean;
   mode: string;
   album: string;
@@ -67,9 +75,23 @@ export interface StoredUploadedMomentEntry {
 
 export interface InsertUploadedMomentInput extends Omit<
   StoredUploadedMomentEntry,
-  "createdAtMs"
+  "createdAtMs" | "liveVideoFilename"
 > {
   createdAtMs?: number;
+  liveVideoFilename?: string;
+}
+
+export interface UpdateUploadedMomentPatch {
+  title?: string;
+  alt?: string;
+  caption?: string;
+  takenAtMs?: number;
+  hasTime?: boolean;
+  location?: string;
+  album?: string;
+  featured?: boolean;
+  livePhoto?: boolean;
+  liveVideoFilename?: string;
 }
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -129,6 +151,14 @@ export function openMomentStore(dbPath: string) {
     CREATE INDEX IF NOT EXISTS moment_auth_failures_client
       ON moment_auth_failures (client_key, failed_at);
 
+    CREATE TABLE IF NOT EXISTS moment_api_tokens (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      label TEXT NOT NULL DEFAULT 'iOS Shortcut',
+      created_at INTEGER NOT NULL,
+      last_used_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS moment_entries (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -156,6 +186,7 @@ export function openMomentStore(dbPath: string) {
       color_space TEXT NOT NULL DEFAULT '',
       hdr INTEGER NOT NULL DEFAULT 0,
       live_photo INTEGER NOT NULL DEFAULT 0,
+      live_video_filename TEXT NOT NULL DEFAULT '',
       raw INTEGER NOT NULL DEFAULT 0,
       mode TEXT NOT NULL DEFAULT '',
       album TEXT NOT NULL DEFAULT '',
@@ -168,6 +199,16 @@ export function openMomentStore(dbPath: string) {
     CREATE INDEX IF NOT EXISTS moment_entries_taken_at
       ON moment_entries (taken_at_ms DESC, created_at_ms DESC);
   `);
+
+  // Safe additive migration for pre-v1.8 databases lacking live_video_filename
+  const entryColumns = db
+    .prepare("PRAGMA table_info(moment_entries)")
+    .all() as Array<{ name: string }>;
+  if (!entryColumns.some((col) => col.name === "live_video_filename")) {
+    db.exec(
+      "ALTER TABLE moment_entries ADD COLUMN live_video_filename TEXT NOT NULL DEFAULT ''",
+    );
+  }
 
   return {
     close() {
@@ -418,22 +459,96 @@ export function openMomentStore(dbPath: string) {
       );
     },
 
+    createApiToken(
+      label = "iOS Shortcut",
+      now = Date.now(),
+    ): { id: string; token: string; label: string; createdAt: number } {
+      const id = `tok-${randomBytes(12).toString("hex")}`;
+      const token = `mst_${generateOpaqueToken()}`;
+      const cleanLabel = label.trim().slice(0, 64) || "iOS Shortcut";
+      db.prepare(
+        `INSERT INTO moment_api_tokens (id, token_hash, label, created_at, last_used_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(id, hashToken(token), cleanLabel, now, now);
+      return { id, token, label: cleanLabel, createdAt: now };
+    },
+
+    listApiTokens(): StoredApiTokenRow[] {
+      const rows = db
+        .prepare(
+          `SELECT id, label, created_at, last_used_at
+           FROM moment_api_tokens
+           ORDER BY created_at DESC`,
+        )
+        .all() as Array<{
+        id: string;
+        label: string;
+        created_at: number;
+        last_used_at: number;
+      }>;
+      return rows.map((row) => ({
+        id: row.id,
+        label: row.label,
+        createdAt: row.created_at,
+        lastUsedAt: row.last_used_at,
+      }));
+    },
+
+    verifyApiToken(
+      rawToken: string | null | undefined,
+      now = Date.now(),
+    ): StoredApiTokenRow | null {
+      if (!rawToken) return null;
+      const row = db
+        .prepare(
+          `SELECT id, label, created_at, last_used_at
+           FROM moment_api_tokens
+           WHERE token_hash = ?`,
+        )
+        .get(hashToken(rawToken)) as
+        | {
+            id: string;
+            label: string;
+            created_at: number;
+            last_used_at: number;
+          }
+        | undefined;
+      if (!row) return null;
+      db.prepare(
+        "UPDATE moment_api_tokens SET last_used_at = ? WHERE id = ?",
+      ).run(now, row.id);
+      return {
+        id: row.id,
+        label: row.label,
+        createdAt: row.created_at,
+        lastUsedAt: now,
+      };
+    },
+
+    deleteApiToken(id: string): boolean {
+      const res = db
+        .prepare("DELETE FROM moment_api_tokens WHERE id = ?")
+        .run(id);
+      return Number(res.changes) > 0;
+    },
+
     insertEntry(input: InsertUploadedMomentInput, now = Date.now()) {
       const createdAtMs = input.createdAtMs ?? now;
+      const liveVideoFilename = input.liveVideoFilename ?? "";
       db.prepare(
         `INSERT INTO moment_entries (
           id, title, alt, caption, taken_at_ms, has_time, created_at_ms,
           location, coordinates, latitude, longitude, altitude,
           device, lens, iso, focal_length, ev, aperture, shutter,
           dimensions, megapixels, format, file_size, color_space,
-          hdr, live_photo, raw, mode, album, featured, aspect,
+          hdr, live_photo, live_video_filename, raw, mode, album, featured, aspect,
           display_width, display_height, variants_json
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?
         )`,
       ).run(
@@ -462,7 +577,8 @@ export function openMomentStore(dbPath: string) {
         input.fileSize,
         input.colorSpace,
         input.hdr ? 1 : 0,
-        input.livePhoto ? 1 : 0,
+        input.livePhoto || Boolean(liveVideoFilename) ? 1 : 0,
+        liveVideoFilename,
         input.raw ? 1 : 0,
         input.mode,
         input.album,
@@ -509,6 +625,7 @@ export function openMomentStore(dbPath: string) {
         colorSpace: String(row.color_space ?? ""),
         hdr: Boolean(row.hdr),
         livePhoto: Boolean(row.live_photo),
+        liveVideoFilename: String(row.live_video_filename ?? ""),
         raw: Boolean(row.raw),
         mode: String(row.mode ?? ""),
         album: String(row.album ?? ""),
@@ -523,6 +640,64 @@ export function openMomentStore(dbPath: string) {
     getEntry(id: string): StoredUploadedMomentEntry | null {
       const all = this.listEntries();
       return all.find((item) => item.id === id) ?? null;
+    },
+
+    updateEntry(
+      id: string,
+      patch: UpdateUploadedMomentPatch,
+    ): {
+      previous: StoredUploadedMomentEntry;
+      updated: StoredUploadedMomentEntry;
+    } | null {
+      const previous = this.getEntry(id);
+      if (!previous) return null;
+
+      const nextTitle =
+        patch.title !== undefined ? patch.title : previous.title;
+      const nextAlt = patch.alt !== undefined ? patch.alt : previous.alt;
+      const nextCaption =
+        patch.caption !== undefined ? patch.caption : previous.caption;
+      const nextTakenAtMs =
+        patch.takenAtMs !== undefined ? patch.takenAtMs : previous.takenAtMs;
+      const nextHasTime =
+        patch.hasTime !== undefined ? patch.hasTime : previous.hasTime;
+      const nextLocation =
+        patch.location !== undefined ? patch.location : previous.location;
+      const nextAlbum =
+        patch.album !== undefined ? patch.album : previous.album;
+      const nextFeatured =
+        patch.featured !== undefined ? patch.featured : previous.featured;
+      const nextLiveVideoFilename =
+        patch.liveVideoFilename !== undefined
+          ? patch.liveVideoFilename
+          : previous.liveVideoFilename;
+      const nextLivePhoto =
+        patch.livePhoto !== undefined
+          ? patch.livePhoto || Boolean(nextLiveVideoFilename)
+          : previous.livePhoto || Boolean(nextLiveVideoFilename);
+
+      db.prepare(
+        `UPDATE moment_entries
+         SET title = ?, alt = ?, caption = ?, taken_at_ms = ?, has_time = ?,
+             location = ?, album = ?, featured = ?, live_photo = ?, live_video_filename = ?
+         WHERE id = ?`,
+      ).run(
+        nextTitle,
+        nextAlt,
+        nextCaption,
+        nextTakenAtMs,
+        nextHasTime ? 1 : 0,
+        nextLocation,
+        nextAlbum,
+        nextFeatured ? 1 : 0,
+        nextLivePhoto ? 1 : 0,
+        nextLiveVideoFilename,
+        id,
+      );
+
+      const updated = this.getEntry(id);
+      if (!updated) return null;
+      return { previous, updated };
     },
 
     deleteEntry(id: string): StoredUploadedMomentEntry | null {

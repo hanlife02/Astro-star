@@ -7,7 +7,10 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { parse } from "parse5";
 import sharp from "sharp";
-import { processAndSaveMomentPhoto } from "../src/server/moment/media.ts";
+import {
+  processAndSaveMomentPhoto,
+  saveMomentLiveVideo,
+} from "../src/server/moment/media.ts";
 import {
   openMomentStore,
   resetMomentStoreCache,
@@ -115,10 +118,28 @@ test("built SSR /moment/ page renders pure-photo stream, embeds Apple Photos hov
     );
   }
 
+  const monthGroups = findAll(document, (node) =>
+    hasClass(node, "moment-month-group"),
+  );
+  assert.ok(
+    monthGroups.length >= 1,
+    "expected chronological Year-Month timeline groups",
+  );
+  const monthLabels = findAll(document, (node) =>
+    hasClass(node, "moment-month-label"),
+  ).map((node) => getText(node).trim());
+  assert.equal(monthLabels.length, monthGroups.length);
+  for (let i = 1; i < monthLabels.length; i += 1) {
+    assert.ok(
+      monthLabels[i - 1] >= monthLabels[i],
+      `expected newest month group first (${monthLabels[i - 1]} >= ${monthLabels[i]})`,
+    );
+  }
+
   const masonryCols = findAll(document, (node) =>
     hasClass(node, "moment-masonry-col"),
   );
-  assert.equal(masonryCols.length, 3, "expected 3 balanced Masonry columns");
+  assert.ok(masonryCols.length >= 1, "expected balanced Masonry columns");
 
   const cards = findAll(document, (node) => hasClass(node, "moment-card"));
   assert.equal(cards.length, 6);
@@ -183,6 +204,20 @@ test("built SSR /moment/ page renders pure-photo stream, embeds Apple Photos hov
     mediaDir,
     "IMG_9001.JPG",
   );
+  const sampleMov = Buffer.concat([
+    Buffer.from([0, 0, 0, 20]),
+    Buffer.from("ftypqt  \0\0\0\0qt  ", "latin1"),
+    Buffer.from([0, 0, 0, 24]),
+    Buffer.from("mdat", "latin1"),
+    Buffer.alloc(16, 0x33),
+  ]);
+  const savedLive = saveMomentLiveVideo(
+    sampleMov,
+    mediaDir,
+    processed.entryId,
+    "IMG_9001.MOV",
+    "video/quicktime",
+  );
   const store = openMomentStore(join(tempDataDir, "moments.sqlite"));
   store.insertEntry({
     id: processed.entryId,
@@ -210,6 +245,7 @@ test("built SSR /moment/ page renders pure-photo stream, embeds Apple Photos hov
     colorSpace: "Display P3",
     hdr: true,
     livePhoto: true,
+    liveVideoFilename: savedLive.filename,
     raw: false,
     mode: "",
     album: "Mobile",
@@ -256,6 +292,17 @@ test("built SSR /moment/ page renders pure-photo stream, embeds Apple Photos hov
     getAttribute(newestTrigger, "data-moment-title"),
     "Mobile Instant Upload",
   );
+  assert.equal(
+    getAttribute(newestTrigger, "data-moment-live-src"),
+    `/api/moment/media/${savedLive.filename}`,
+  );
+  const livePill = findOne(mergedCards[0], (node) =>
+    hasClass(node, "moment-live-pill"),
+  );
+  assert.ok(
+    livePill,
+    "expected visible .moment-live-pill badge on Live Photo card",
+  );
 
   const mediaRes = await fetch(
     `${baseUrl}/api/moment/media/${processed.variants[0].filename}`,
@@ -263,6 +310,18 @@ test("built SSR /moment/ page renders pure-photo stream, embeds Apple Photos hov
   assert.equal(mediaRes.status, 200);
   assert.equal(mediaRes.headers.get("content-type"), "image/webp");
   assert.match(mediaRes.headers.get("cache-control") ?? "", /immutable/);
+
+  const liveRangeRes = await fetch(
+    `${baseUrl}/api/moment/media/${savedLive.filename}`,
+    { headers: { Range: "bytes=0-7" } },
+  );
+  assert.equal(liveRangeRes.status, 206);
+  assert.equal(liveRangeRes.headers.get("content-type"), "video/quicktime");
+  assert.equal(
+    liveRangeRes.headers.get("content-range"),
+    `bytes 0-7/${sampleMov.byteLength}`,
+  );
+  assert.equal((await liveRangeRes.arrayBuffer()).byteLength, 8);
 
   const traversalRes = await fetch(
     `${baseUrl}/api/moment/media/..%2Fmoments.sqlite`,

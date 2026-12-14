@@ -126,6 +126,7 @@ function mapUploadedEntryToInput(
     caption: entry.caption,
     date: new Date(entry.takenAtMs),
     hasTime: entry.hasTime,
+    createdAtMs: entry.createdAtMs,
     location: entry.location,
     coordinates: entry.coordinates || undefined,
     latitude: entry.latitude ?? undefined,
@@ -144,7 +145,10 @@ function mapUploadedEntryToInput(
     fileSize: entry.fileSize || undefined,
     colorSpace: entry.colorSpace || undefined,
     hdr: entry.hdr,
-    livePhoto: entry.livePhoto,
+    livePhoto: entry.livePhoto || Boolean(entry.liveVideoFilename),
+    liveVideoSrc: entry.liveVideoFilename
+      ? `/api/moment/media/${entry.liveVideoFilename}`
+      : undefined,
     raw: entry.raw,
     mode: entry.mode || undefined,
     album: entry.album || undefined,
@@ -231,6 +235,7 @@ const canonicalUrl = new URL(pageRoutePath, site.site.url).toString();
       title={pageTitle}
       items={archive.items}
       columns={archive.columns}
+      groups={archive.groups}
       totalCount={archive.totalCount}
       emptyText="No moments yet."
       studioEnabled={studioEnabled}

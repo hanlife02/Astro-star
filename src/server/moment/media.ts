@@ -10,9 +10,11 @@ import { extname, join } from "node:path";
 import sharp, { type Metadata } from "sharp";
 import {
   parseExifBuffer,
+  parseQuickTimeCreationDate,
+  parseXmpCaptureDate,
   type LocalMomentImageMetadata,
 } from "../../utils/moment-exif";
-import { MOMENT_MAX_UPLOAD_BYTES } from "./settings";
+import { MOMENT_MAX_UPLOAD_BYTES, MOMENT_MAX_VIDEO_BYTES } from "./settings";
 import type { MomentMediaVariant } from "./store";
 
 const ALLOWED_SHARP_FORMATS = new Set([
@@ -44,7 +46,26 @@ const MAX_INPUT_PIXELS = 120_000_000; // 120 MP decompression bomb ceiling
 const DERIVATIVE_WIDTHS = [640, 1280, 2048] as const;
 
 export const SAFE_MOMENT_MEDIA_FILENAME_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-\d{2,4}w\.webp$/;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:-\d{2,4}w\.webp|-live\.(?:mov|mp4|m4v))$/;
+
+const SAFE_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const VALID_ISOBMFF_BOX_TYPES = new Set([
+  "ftyp",
+  "moov",
+  "wide",
+  "free",
+  "skip",
+  "mdat",
+]);
+
+export function getMomentMediaContentType(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".mov")) return "video/quicktime";
+  if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) return "video/mp4";
+  return "image/webp";
+}
 
 function detectColorSpaceFromBuffers(
   icc: Uint8Array | undefined,
@@ -102,6 +123,10 @@ export async function inspectUploadedPhotoBuffer(
   }
 
   const exif = meta.exif ? parseExifBuffer(meta.exif) : {};
+  if (!exif.dateTimeOriginal && meta.xmp) {
+    const xmpDate = parseXmpCaptureDate(meta.xmp);
+    if (xmpDate) exif.dateTimeOriginal = xmpDate;
+  }
   const swappedOrientation =
     typeof meta.orientation === "number" && meta.orientation >= 5;
   const displayWidth = swappedOrientation ? meta.height : meta.width;
@@ -216,15 +241,103 @@ export async function processAndSaveMomentPhoto(
   };
 }
 
+export function inspectLiveVideoBuffer(
+  buffer: Buffer,
+  originalFilename?: string,
+  mimeType?: string,
+): { extension: "mov" | "mp4" | "m4v"; creationDate: Date | null } {
+  if (!buffer || buffer.byteLength === 0) {
+    throw new Error("Uploaded Live Photo video is empty.");
+  }
+  if (buffer.byteLength > MOMENT_MAX_VIDEO_BYTES) {
+    throw new Error("Uploaded Live Photo video exceeds the 25 MB limit.");
+  }
+  if (buffer.byteLength < 12) {
+    throw new Error("Unsupported or truncated Live Photo video file.");
+  }
+
+  const boxType = buffer.subarray(4, 8).toString("latin1");
+  if (!VALID_ISOBMFF_BOX_TYPES.has(boxType)) {
+    throw new Error(
+      "Unsupported Live Photo video format. Please upload an Apple MOV or MP4 clip.",
+    );
+  }
+
+  const majorBrand =
+    boxType === "ftyp" ? buffer.subarray(8, 12).toString("latin1") : "";
+  const origExt = originalFilename
+    ? extname(originalFilename).replace(/^\./, "").toLowerCase()
+    : "";
+  const cleanMime = (mimeType ?? "").toLowerCase();
+
+  let extension: "mov" | "mp4" | "m4v" = "mp4";
+  if (
+    majorBrand === "qt  " ||
+    origExt === "mov" ||
+    cleanMime === "video/quicktime"
+  ) {
+    extension = "mov";
+  } else if (origExt === "m4v" || cleanMime === "video/x-m4v") {
+    extension = "m4v";
+  }
+
+  return {
+    extension,
+    creationDate: parseQuickTimeCreationDate(buffer),
+  };
+}
+
+/**
+ * Validate magic bytes of an uploaded Apple Live Photo clip (`.mov` / `.mp4`)
+ * and store it atomically alongside the photo's WebP derivatives.
+ */
+export function saveMomentLiveVideo(
+  buffer: Buffer,
+  mediaDir: string,
+  entryIdOrUuid: string,
+  originalFilename?: string,
+  mimeType?: string,
+): { filename: string; creationDate: Date | null } {
+  const uuid = entryIdOrUuid.replace(/^up-/, "");
+  if (!SAFE_UUID_RE.test(uuid)) {
+    throw new Error("Invalid moment entry identifier for Live Photo video.");
+  }
+
+  const { extension, creationDate } = inspectLiveVideoBuffer(
+    buffer,
+    originalFilename,
+    mimeType,
+  );
+
+  mkdirSync(mediaDir, { recursive: true, mode: 0o700 });
+
+  const filename = `${uuid}-live.${extension}`;
+  const finalPath = join(mediaDir, filename);
+  const tempPath = `${finalPath}.${process.pid}.tmp`;
+  writeFileSync(tempPath, buffer, { mode: 0o644 });
+  renameSync(tempPath, finalPath);
+
+  return { filename, creationDate };
+}
+
+export function deleteMomentSingleMediaFile(
+  mediaDir: string,
+  filename: string | null | undefined,
+) {
+  if (!filename || !SAFE_MOMENT_MEDIA_FILENAME_RE.test(filename)) return;
+  const filePath = join(mediaDir, filename);
+  if (existsSync(filePath)) {
+    rmSync(filePath, { force: true });
+  }
+}
+
 export function deleteMomentMediaFiles(
   mediaDir: string,
   variants: readonly MomentMediaVariant[],
+  liveVideoFilename?: string | null,
 ) {
   for (const variant of variants) {
-    if (!SAFE_MOMENT_MEDIA_FILENAME_RE.test(variant.filename)) continue;
-    const filePath = join(mediaDir, variant.filename);
-    if (existsSync(filePath)) {
-      rmSync(filePath, { force: true });
-    }
+    deleteMomentSingleMediaFile(mediaDir, variant.filename);
   }
+  deleteMomentSingleMediaFile(mediaDir, liveVideoFilename);
 }
