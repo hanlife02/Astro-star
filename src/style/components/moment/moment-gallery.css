@@ -580,19 +580,17 @@ html[data-route-transitioning="true"] .moment-card {
   top: 0.85rem;
   right: 0.85rem;
   z-index: 6;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
   align-items: center;
-  gap: 0.28rem;
-  padding: 0.24rem 0.56rem;
+  justify-content: center;
   border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: 999px;
-  background: rgba(12, 15, 20, 0.66);
+  background: rgba(12, 15, 20, 0.62);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   color: #f8fafc;
-  font: inherit;
-  font-size: 0.7rem;
-  font-weight: 600;
-  line-height: 1.25;
   cursor: pointer;
   transition:
     opacity 0.2s ease,
@@ -606,8 +604,8 @@ html[data-route-transitioning="true"] .moment-card {
 }
 
 .moment-card-edit-icon {
-  width: 0.72rem;
-  height: 0.72rem;
+  width: 0.82rem;
+  height: 0.82rem;
   flex: 0 0 auto;
 }
 
