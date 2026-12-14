@@ -306,6 +306,8 @@ export class MomentStudioController {
   private openedDirectlyForEdit = false;
   private hasPendingReload = false;
   private statusNotice = "";
+  private shortcutPanelOpen = false;
+  private lastShortcutRunUrl = "";
   private freshlyCreatedToken: { token: string; label: string } | null = null;
 
   mount(_gallery: HTMLElement) {
@@ -1459,28 +1461,55 @@ export class MomentStudioController {
   ): HTMLElement {
     const details = document.createElement("details");
     details.className = "moment-studio-details";
-    if (this.freshlyCreatedToken) details.open = true;
+    if (
+      this.shortcutPanelOpen ||
+      this.freshlyCreatedToken ||
+      this.lastShortcutRunUrl
+    ) {
+      details.open = true;
+    }
+    details.addEventListener("toggle", () => {
+      this.shortcutPanelOpen = details.open;
+    });
 
     const summary = document.createElement("summary");
-    summary.textContent = "iOS 快捷指令直传真·实况（Token 与配置）";
+    summary.textContent = "iOS 快捷指令一键配置（照片 App 分享传实况）";
 
     const box = document.createElement("div");
     box.className = "moment-studio-shortcut-box";
 
-    const endpointUrl = `${window.location.origin}/api/moment/entries`;
-    const endpointHint = document.createElement("div");
-    endpointHint.textContent = "上传接口 URL：";
-    const endpointCode = document.createElement("code");
-    endpointCode.className = "moment-studio-code";
-    endpointCode.textContent = endpointUrl;
-    box.append(endpointHint, endpointCode);
+    const intro = document.createElement("p");
+    intro.className = "moment-studio-hint";
+    intro.textContent =
+      "全自动配置，无需手动搭建步骤或填 Token：先点 ① 安装官方签名快捷指令，再点 ② 自动写入本站地址与授权凭证即可。";
+    box.append(intro);
 
-    const createBtn = document.createElement("button");
-    createBtn.type = "button";
-    createBtn.className = "moment-studio-pill-btn";
-    createBtn.textContent = "+ 生成 iOS 快捷指令 Token";
-    createBtn.addEventListener("click", async () => {
-      createBtn.disabled = true;
+    const shortcutName = "Moment Upload";
+    const shortcutFileUrl = `${window.location.origin}/api/moment/moment-upload.shortcut`;
+    const importUrl = `shortcuts://import-shortcut?url=${encodeURIComponent(shortcutFileUrl)}&name=${encodeURIComponent(shortcutName)}`;
+
+    const actions = document.createElement("div");
+    actions.className = "moment-studio-shortcut-actions";
+
+    const installBtn = document.createElement("button");
+    installBtn.type = "button";
+    installBtn.className =
+      "moment-studio-primary-btn moment-studio-shortcut-btn";
+    installBtn.textContent = "① 一键跳转安装快捷指令";
+    installBtn.addEventListener("click", () => {
+      this.shortcutPanelOpen = true;
+      window.location.href = importUrl;
+    });
+
+    const autoConfigBtn = document.createElement("button");
+    autoConfigBtn.type = "button";
+    autoConfigBtn.className =
+      "moment-studio-primary-btn moment-studio-shortcut-btn moment-studio-shortcut-btn--secondary";
+    autoConfigBtn.textContent = "② 一键自动写入配置（免填 Token）";
+    autoConfigBtn.addEventListener("click", async () => {
+      this.shortcutPanelOpen = true;
+      autoConfigBtn.disabled = true;
+      autoConfigBtn.textContent = "正在生成凭证并跳转快捷指令…";
       try {
         const res = await fetch("/api/moment/auth", {
           method: "POST",
@@ -1500,46 +1529,60 @@ export class MomentStudioController {
           message?: string;
         };
         if (!res.ok || !data.token) {
-          this.render(data.message || "Failed to create API token.");
+          this.render(data.message || "生成快捷指令凭证失败，请重试。");
           return;
         }
+        const setupPayload = JSON.stringify({
+          moment_setup: true,
+          url: `${window.location.origin}/api/moment/entries`,
+          token: data.token,
+        });
+        const runUrl = `shortcuts://run-shortcut?name=${encodeURIComponent(shortcutName)}&input=text&text=${encodeURIComponent(setupPayload)}`;
         this.freshlyCreatedToken = {
           token: data.token,
           label: data.label ?? "iOS 快捷指令",
         };
+        this.lastShortcutRunUrl = runUrl;
+        this.statusNotice =
+          "已生成专属凭证并自动跳转「快捷指令」写入配置；收到「已自动配置完成」通知后即可在照片 App 点分享直传实况。";
         await this.refreshAuthState();
         this.render();
+        window.location.href = runUrl;
       } catch {
-        this.render("Network error creating Shortcut token.");
+        this.render("网络异常，生成快捷指令凭证失败。");
       }
     });
-    box.append(createBtn);
 
-    if (this.freshlyCreatedToken) {
-      const reveal = document.createElement("div");
-      reveal.className = "moment-studio-token-reveal";
-      const note = document.createElement("span");
-      note.textContent = "请立即复制保存（关闭后不再显示明文）：";
-      const code = document.createElement("code");
-      code.className = "moment-studio-code";
-      code.textContent = this.freshlyCreatedToken.token;
-      const copyBtn = document.createElement("button");
-      copyBtn.type = "button";
-      copyBtn.className = "moment-studio-pill-btn";
-      copyBtn.textContent = "复制 Bearer Token";
-      copyBtn.addEventListener("click", () => {
-        void navigator.clipboard
-          ?.writeText(this.freshlyCreatedToken?.token ?? "")
-          .then(() => {
-            copyBtn.textContent = "已复制";
-          });
+    actions.append(installBtn, autoConfigBtn);
+    box.append(actions);
+
+    const fallbackRow = document.createElement("div");
+    fallbackRow.className = "moment-studio-shortcut-fallback";
+    const directDownloadLink = document.createElement("a");
+    directDownloadLink.href = shortcutFileUrl;
+    directDownloadLink.download = "Moment Upload.shortcut";
+    directDownloadLink.className = "moment-studio-link-btn";
+    directDownloadLink.textContent = "未自动跳转？点此直接下载 .shortcut 文件";
+    fallbackRow.append(directDownloadLink);
+
+    if (this.lastShortcutRunUrl) {
+      const retryRunBtn = document.createElement("button");
+      retryRunBtn.type = "button";
+      retryRunBtn.className = "moment-studio-link-btn";
+      retryRunBtn.textContent = "重新唤起自动写入";
+      retryRunBtn.addEventListener("click", () => {
+        window.location.href = this.lastShortcutRunUrl;
       });
-      reveal.append(note, code, copyBtn);
-      box.append(reveal);
+      fallbackRow.append(retryRunBtn);
     }
+    box.append(fallbackRow);
 
     const tokens = state.apiTokens ?? [];
     if (tokens.length > 0) {
+      const listLabel = document.createElement("span");
+      listLabel.textContent = `已授权的快捷指令凭证（${tokens.length}）：`;
+      box.append(listLabel);
+
       const list = document.createElement("div");
       list.className = "moment-studio-token-list";
       for (const tok of tokens) {
@@ -1549,7 +1592,8 @@ export class MomentStudioController {
         meta.textContent = `${tok.label} (${tok.id.slice(0, 10)})`;
         const revokeBtn = document.createElement("button");
         revokeBtn.type = "button";
-        revokeBtn.className = "moment-studio-link-btn";
+        revokeBtn.className =
+          "moment-studio-link-btn moment-studio-danger-link";
         revokeBtn.textContent = "吊销";
         revokeBtn.addEventListener("click", async () => {
           await fetch("/api/moment/auth", {
@@ -1569,20 +1613,6 @@ export class MomentStudioController {
       }
       box.append(list);
     }
-
-    const steps = document.createElement("ol");
-    steps.className = "moment-studio-shortcut-steps";
-    for (const stepText of [
-      "新建快捷指令 → 勾选「在共享表单中显示」，接收「图像」。",
-      "添加「转换图像」：将快捷指令输入转为 JPEG（开启「保留元数据」），记为静图。",
-      "添加「编码媒体」：输入选同一张快捷指令输入（自动提取实况 .mov 视频）。",
-      "添加「获取 URL 内容」：POST 到上方 URL，标头加 Authorization: Bearer <Token>，请求体选「表单」，字段 photo=静图、liveVideo=编码媒体。",
-    ]) {
-      const li = document.createElement("li");
-      li.textContent = stepText;
-      steps.append(li);
-    }
-    box.append(steps);
 
     details.append(summary, box);
     return details;
