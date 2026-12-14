@@ -75,6 +75,40 @@ export async function readBoundedFormData(
   }
 }
 
+export function requireAuthenticatedMomentRead(
+  context: Pick<APIContext, "request">,
+):
+  | {
+      ok: true;
+      store: MomentStore;
+      sessionToken: string;
+      settings: ReturnType<typeof getMomentSettings>;
+    }
+  | { ok: false; response: Response } {
+  const store = getMomentStore();
+  const sessionToken = readMomentSessionToken(context.request);
+  const session = store.getSession(sessionToken);
+  if (!sessionToken || !session) {
+    return {
+      ok: false,
+      response: jsonReply(
+        {
+          message:
+            "Authentication required. Please verify with Touch ID / Face ID.",
+        },
+        401,
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    store,
+    sessionToken,
+    settings: getMomentSettings(),
+  };
+}
+
 export function requireAuthenticatedMomentWrite(
   context: Pick<APIContext, "request">,
 ):
