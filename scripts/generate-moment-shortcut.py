@@ -114,7 +114,10 @@ def make_form_file_item(field: str, uuid: str, name: str) -> dict:
     return {
         "WFItemType": 5,
         "WFKey": text_token_string(field),
-        "WFValue": action_output(uuid, name),
+        "WFValue": {
+            "WFSerializationType": "WFTokenAttachmentParameterState",
+            "Value": action_output(uuid, name),
+        },
     }
 
 
@@ -266,6 +269,7 @@ def build_shortcut_plist() -> dict:
             "WFWorkflowActionParameters": {
                 "UUID": UUID_CFG_URL,
                 "WFInput": action_output(UUID_CFG_DICT, "Dictionary"),
+                "WFGetDictionaryValueType": "Value",
                 "WFDictionaryKey": "url",
             },
         },
@@ -274,6 +278,7 @@ def build_shortcut_plist() -> dict:
             "WFWorkflowActionParameters": {
                 "UUID": UUID_CFG_TOKEN,
                 "WFInput": action_output(UUID_CFG_DICT, "Dictionary"),
+                "WFGetDictionaryValueType": "Value",
                 "WFDictionaryKey": "token",
             },
         },
@@ -307,12 +312,18 @@ def build_shortcut_plist() -> dict:
                     "WFSerializationType": "WFContentPredicateTableTemplate",
                     "Value": {
                         "WFActionParameterFilterPrefix": 1,
+                        "WFContentPredicateBoundedDate": False,
                         "WFActionParameterFilterTemplates": [
                             {
                                 "Operator": 4,
-                                "Property": "Is a Live Photo",
+                                "Property": "Photo Type",
                                 "Removable": True,
-                                "Values": {"Bool": True},
+                                "Values": {
+                                    "Enumeration": {
+                                        "Value": "Live Photo",
+                                        "WFSerializationType": "WFStringSubstitutableState",
+                                    }
+                                },
                             }
                         ],
                     },

@@ -27,6 +27,8 @@ import {
   HEAD as mediaHead,
 } from "../src/pages/api/moment/media/[file].ts";
 import { decodeCbor } from "../src/server/moment/cbor.ts";
+import { extractEmbeddedMotionPhotoVideo } from "../src/server/moment/media.ts";
+import { getMomentShortcutBytes } from "../src/server/moment/shortcut-binary.ts";
 import {
   getMomentStore,
   resetMomentStoreCache,
@@ -991,4 +993,131 @@ test("iOS Shortcut Bearer token upload, Live Photo MOV Range 206 streaming, PATC
     ),
   );
   assert.equal(rejectedUpload.status, 401);
+});
+
+test("Motion Photo JPEG auto-carves embedded MP4 clip during inspect and upload, and signed shortcut archive has valid AEA1 header", async (t) => {
+  setupMomentEnv(t, "motion-photo-secret-2026");
+  const origin = "http://localhost:4321";
+
+  // Verify Apple-signed shortcut binary magic header (`AEA1`)
+  const shortcutBytes = getMomentShortcutBytes();
+  assert.ok(shortcutBytes.byteLength > 1000);
+  assert.equal(
+    Buffer.from(shortcutBytes.subarray(0, 4)).toString("ascii"),
+    "AEA1",
+  );
+
+  const store = getMomentStore();
+  const { sessionToken, csrfToken } = store.createSession();
+  const sessionCookie = `moment_admin_session=${sessionToken}`;
+
+  const baseJpeg = await sharp({
+    create: {
+      width: 1000,
+      height: 750,
+      channels: 3,
+      background: { r: 40, g: 70, b: 100 },
+    },
+  })
+    .jpeg()
+    .toBuffer();
+
+  // Plain static JPEG must NOT false-positive as Motion Photo
+  assert.equal(extractEmbeddedMotionPhotoVideo(baseJpeg), null);
+
+  // Build synthetic ISO BMFF MP4 appended right after JPEG EOI
+  const makeBox = (type: string, payload: Buffer): Buffer => {
+    const out = Buffer.alloc(8 + payload.byteLength);
+    out.writeUInt32BE(out.byteLength, 0);
+    out.write(type, 4, "latin1");
+    payload.copy(out, 8);
+    return out;
+  };
+  const embeddedMp4 = Buffer.concat([
+    makeBox("ftyp", Buffer.from("mp42\0\0\0\0mp42isom", "latin1")),
+    makeBox("moov", Buffer.alloc(40, 0x11)),
+    makeBox("mdat", Buffer.alloc(160, 0x22)),
+  ]);
+  const motionPhotoJpeg = Buffer.concat([baseJpeg, embeddedMp4]);
+
+  const carved = extractEmbeddedMotionPhotoVideo(motionPhotoJpeg);
+  assert.ok(carved);
+  assert.deepEqual(carved, embeddedMp4);
+
+  // Inspect reports hasEmbeddedLiveVideo: true
+  const inspectForm = new FormData();
+  inspectForm.set(
+    "photo",
+    new File([new Uint8Array(motionPhotoJpeg)], "38144_livephoto.jpg", {
+      type: "image/jpeg",
+    }),
+  );
+  const inspectRes = await inspectPost(
+    makeApiContext(
+      new Request(`${origin}/api/moment/inspect`, {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          Cookie: sessionCookie,
+          "X-Moment-CSRF": csrfToken,
+        },
+        body: inspectForm,
+      }),
+    ),
+  );
+  assert.equal(inspectRes.status, 200);
+  const inspectedJson = (await inspectRes.json()) as {
+    hasEmbeddedLiveVideo: boolean;
+  };
+  assert.equal(inspectedJson.hasEmbeddedLiveVideo, true);
+
+  // Upload WITHOUT explicit liveVideo field automatically saves carved -live.mp4
+  const uploadForm = new FormData();
+  uploadForm.set(
+    "photo",
+    new File([new Uint8Array(motionPhotoJpeg)], "38144_livephoto.jpg", {
+      type: "image/jpeg",
+    }),
+  );
+  uploadForm.set("title", "Motion Photo Carved");
+  const uploadRes = await entriesPost(
+    makeApiContext(
+      new Request(`${origin}/api/moment/entries`, {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          Cookie: sessionCookie,
+          "X-Moment-CSRF": csrfToken,
+        },
+        body: uploadForm,
+      }),
+    ),
+  );
+  assert.equal(uploadRes.status, 201);
+  const uploadJson = (await uploadRes.json()) as {
+    id: string;
+    liveVideo: boolean;
+  };
+  assert.equal(uploadJson.liveVideo, true);
+
+  const saved = store.getEntry(uploadJson.id);
+  assert.ok(saved);
+  assert.equal(saved.livePhoto, true);
+  assert.match(saved.liveVideoFilename, /-live\.mp4$/);
+
+  const rangeRes = await mediaGet(
+    makeApiContext(
+      new Request(`${origin}/api/moment/media/${saved.liveVideoFilename}`, {
+        headers: { Range: "bytes=0-11" },
+      }),
+      "203.0.113.10",
+      { file: saved.liveVideoFilename },
+    ),
+  );
+  assert.equal(rangeRes.status, 206);
+  assert.equal(rangeRes.headers.get("content-type"), "video/mp4");
+  assert.deepEqual(
+    Buffer.from(await rangeRes.arrayBuffer()),
+    embeddedMp4.subarray(0, 12),
+  );
 });
