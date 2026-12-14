@@ -17,11 +17,19 @@ import {
 } from "../src/pages/api/moment/auth.ts";
 import {
   DELETE as entriesDelete,
+  PATCH as entriesPatch,
   POST as entriesPost,
 } from "../src/pages/api/moment/entries.ts";
 import { POST as inspectPost } from "../src/pages/api/moment/inspect.ts";
+import {
+  GET as mediaGet,
+  HEAD as mediaHead,
+} from "../src/pages/api/moment/media/[file].ts";
 import { decodeCbor } from "../src/server/moment/cbor.ts";
-import { resetMomentStoreCache } from "../src/server/moment/store.ts";
+import {
+  getMomentStore,
+  resetMomentStoreCache,
+} from "../src/server/moment/store.ts";
 
 // Minimal CBOR encoder for crafting authentic WebAuthn registration payloads
 function cborHead(major: number, len: number): Buffer {
@@ -647,4 +655,267 @@ test("Face ID Passkey WebAuthn registration + login + photo inspect + privacy-fi
     ),
   );
   assert.equal(throttledRes.status, 429);
+});
+
+test("iOS Shortcut Bearer token upload, Live Photo MOV Range 206 streaming, PATCH metadata edit, and token revocation", async (t) => {
+  const dataDir = setupMomentEnv(t, "shortcut-test-secret-2026");
+  const origin = "http://localhost:4321";
+
+  // Seed a Passkey + session directly to test API token lifecycle & PATCH
+  const store = getMomentStore();
+  const { sessionToken, csrfToken } = store.createSession();
+  const sessionCookie = `moment_admin_session=${sessionToken}`;
+
+  // 1. Create an iOS Shortcut API token via authenticated session
+  const createTokenRes = await authPost(
+    makeApiContext(
+      new Request(`${origin}/api/moment/auth`, {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          Cookie: sessionCookie,
+          "X-Moment-CSRF": csrfToken,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          action: "create-api-token",
+          label: "Ethan iPhone Shortcut",
+        }),
+      }),
+    ),
+  );
+  assert.equal(createTokenRes.status, 201);
+  const createdTokenPayload = (await createTokenRes.json()) as {
+    id: string;
+    token: string;
+  };
+  assert.match(createdTokenPayload.token, /^mst_/);
+
+  // 2. Build a synthetic QuickTime .mov clip with com.apple.quicktime.creationdate
+  const makeBox = (type: string, payload: Buffer): Buffer => {
+    const out = Buffer.alloc(8 + payload.byteLength);
+    out.writeUInt32BE(out.byteLength, 0);
+    out.write(type, 4, "latin1");
+    payload.copy(out, 8);
+    return out;
+  };
+  const keyName = Buffer.from("com.apple.quicktime.creationdate", "utf8");
+  const keyEntry = Buffer.alloc(8 + keyName.byteLength);
+  keyEntry.writeUInt32BE(keyEntry.byteLength, 0);
+  keyEntry.write("mdta", 4, "latin1");
+  keyName.copy(keyEntry, 8);
+  const keysHeader = Buffer.alloc(8);
+  keysHeader.writeUInt32BE(1, 4);
+  const dateText = Buffer.from("2026-10-03T18:22:15+0800", "utf8");
+  const dataBox = makeBox("data", Buffer.concat([Buffer.alloc(8), dateText]));
+  const ilstItem = Buffer.alloc(8 + dataBox.byteLength);
+  ilstItem.writeUInt32BE(ilstItem.byteLength, 0);
+  ilstItem.writeUInt32BE(1, 4);
+  dataBox.copy(ilstItem, 8);
+  const movClip = Buffer.concat([
+    makeBox("ftyp", Buffer.from("qt  \0\0\0\0qt  ", "latin1")),
+    makeBox(
+      "moov",
+      makeBox(
+        "meta",
+        Buffer.concat([
+          makeBox("keys", Buffer.concat([keysHeader, keyEntry])),
+          makeBox("ilst", ilstItem),
+        ]),
+      ),
+    ),
+    makeBox("mdat", Buffer.alloc(128, 0x42)),
+  ]);
+
+  const plainJpeg = await sharp({
+    create: {
+      width: 1200,
+      height: 900,
+      channels: 3,
+      background: { r: 30, g: 45, b: 60 },
+    },
+  })
+    .jpeg()
+    .toBuffer();
+
+  // 3. Upload via iOS Shortcut Bearer token (no Origin / Cookie / CSRF / title!)
+  const shortcutForm = new FormData();
+  shortcutForm.set(
+    "photo",
+    new File([new Uint8Array(plainJpeg)], "IMG_5520.JPG", {
+      type: "image/jpeg",
+    }),
+  );
+  shortcutForm.set(
+    "liveVideo",
+    new File([new Uint8Array(movClip)], "IMG_5520.MOV", {
+      type: "video/quicktime",
+    }),
+  );
+
+  const shortcutUploadRes = await entriesPost(
+    makeApiContext(
+      new Request(`${origin}/api/moment/entries`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${createdTokenPayload.token}`,
+        },
+        body: shortcutForm,
+      }),
+    ),
+  );
+  assert.equal(shortcutUploadRes.status, 201);
+  const uploadedJson = (await shortcutUploadRes.json()) as {
+    id: string;
+    liveVideo: boolean;
+    takenAtMs: number;
+  };
+  assert.equal(uploadedJson.liveVideo, true);
+  assert.equal(
+    uploadedJson.takenAtMs,
+    new Date("2026-10-03T18:22:15+08:00").getTime(),
+  );
+
+  const savedEntry = store.getEntry(uploadedJson.id);
+  assert.ok(savedEntry);
+  assert.equal(savedEntry.title, "IMG 5520");
+  assert.equal(savedEntry.livePhoto, true);
+  assert.match(savedEntry.liveVideoFilename, /-live\.mov$/);
+
+  // 4. Verify HEAD, full GET, HTTP Range 206, and 416 on the stored .mov clip
+  const headRes = await mediaHead(
+    makeApiContext(
+      new Request(
+        `${origin}/api/moment/media/${savedEntry.liveVideoFilename}`,
+        {
+          method: "HEAD",
+        },
+      ),
+      "203.0.113.10",
+      { file: savedEntry.liveVideoFilename },
+    ),
+  );
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get("content-type"), "video/quicktime");
+  assert.equal(headRes.headers.get("accept-ranges"), "bytes");
+  assert.equal(
+    headRes.headers.get("content-length"),
+    String(movClip.byteLength),
+  );
+
+  const rangeRes = await mediaGet(
+    makeApiContext(
+      new Request(
+        `${origin}/api/moment/media/${savedEntry.liveVideoFilename}`,
+        {
+          headers: { Range: "bytes=0-15" },
+        },
+      ),
+      "203.0.113.10",
+      { file: savedEntry.liveVideoFilename },
+    ),
+  );
+  assert.equal(rangeRes.status, 206);
+  assert.equal(
+    rangeRes.headers.get("content-range"),
+    `bytes 0-15/${movClip.byteLength}`,
+  );
+  const rangeBytes = Buffer.from(await rangeRes.arrayBuffer());
+  assert.equal(rangeBytes.byteLength, 16);
+  assert.deepEqual(rangeBytes, movClip.subarray(0, 16));
+
+  const badRangeRes = await mediaGet(
+    makeApiContext(
+      new Request(
+        `${origin}/api/moment/media/${savedEntry.liveVideoFilename}`,
+        {
+          headers: { Range: "bytes=999999-1000000" },
+        },
+      ),
+      "203.0.113.10",
+      { file: savedEntry.liveVideoFilename },
+    ),
+  );
+  assert.equal(badRangeRes.status, 416);
+
+  // 5. PATCH capture time & title via authenticated session
+  const patchRes = await entriesPatch(
+    makeApiContext(
+      new Request(`${origin}/api/moment/entries`, {
+        method: "PATCH",
+        headers: {
+          Origin: origin,
+          Cookie: sessionCookie,
+          "X-Moment-CSRF": csrfToken,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          id: uploadedJson.id,
+          title: "Autumn Dusk Live",
+          takenAt: "2026-08-19 20:15:00",
+          location: "Hangzhou",
+        }),
+      }),
+    ),
+  );
+  assert.equal(patchRes.status, 200);
+  const patchedEntry = store.getEntry(uploadedJson.id);
+  assert.equal(patchedEntry?.title, "Autumn Dusk Live");
+  assert.equal(patchedEntry?.location, "Hangzhou");
+  assert.equal(
+    patchedEntry?.takenAtMs,
+    new Date("2026-08-19T20:15:00+08:00").getTime(),
+  );
+
+  // 6. DELETE removes WebP variants AND the live .mov clip cleanly
+  const delRes = await entriesDelete(
+    makeApiContext(
+      new Request(`${origin}/api/moment/entries`, {
+        method: "DELETE",
+        headers: {
+          Origin: origin,
+          Cookie: sessionCookie,
+          "X-Moment-CSRF": csrfToken,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ id: uploadedJson.id }),
+      }),
+    ),
+  );
+  assert.equal(delRes.status, 200);
+  assert.deepEqual(readdirSync(join(dataDir, "media")), []);
+
+  // 7. Revoking API token immediately invalidates Bearer upload
+  const revokeRes = await authPost(
+    makeApiContext(
+      new Request(`${origin}/api/moment/auth`, {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          Cookie: sessionCookie,
+          "X-Moment-CSRF": csrfToken,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          action: "delete-api-token",
+          id: createdTokenPayload.id,
+        }),
+      }),
+    ),
+  );
+  assert.equal(revokeRes.status, 200);
+
+  const rejectedUpload = await entriesPost(
+    makeApiContext(
+      new Request(`${origin}/api/moment/entries`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${createdTokenPayload.token}`,
+        },
+        body: shortcutForm,
+      }),
+      "198.51.100.88",
+    ),
+  );
+  assert.equal(rejectedUpload.status, 401);
 });

@@ -1,3 +1,5 @@
+import type { MomentEditableEntry } from "./home-shell-moment";
+
 interface AuthStatusResponse {
   configured: boolean;
   canBindWithSecret: boolean;
@@ -6,6 +8,12 @@ interface AuthStatusResponse {
   csrfToken: string | null;
   passkeys: Array<{
     credentialId: string;
+    label: string;
+    createdAt: number;
+    lastUsedAt: number;
+  }>;
+  apiTokens?: Array<{
+    id: string;
     label: string;
     createdAt: number;
     lastUsedAt: number;
@@ -120,14 +128,145 @@ async function normalizeSelectedImageFile(file: File): Promise<{
   }
 }
 
+function isVideoFile(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  return (
+    file.type.startsWith("video/") ||
+    lower.endsWith(".mov") ||
+    lower.endsWith(".mp4") ||
+    lower.endsWith(".m4v")
+  );
+}
+
+function formatByteLabel(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function toDateTimeLocalValue(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const match = trimmed.match(
+    /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2}))?/,
+  );
+  if (!match) return "";
+  const [, datePart, hmPart, secPart = "00"] = match;
+  return `${datePart}T${hmPart}:${secPart}`;
+}
+
+function fromDateTimeLocalValue(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  return trimmed.replace("T", " ");
+}
+
+/**
+ * Extract a full-resolution JPEG cover frame directly from a `.mov` / `.mp4`
+ * clip using the browser's native video decoder (zero server-side ffmpeg).
+ */
+async function extractPosterFrameFromVideo(videoFile: File): Promise<File> {
+  const url = URL.createObjectURL(videoFile);
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  video.src = url;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(
+        () => reject(new Error("Video frame decode timed out.")),
+        8000,
+      );
+      const done = () => {
+        window.clearTimeout(timeout);
+        resolve();
+      };
+      video.addEventListener("loadeddata", done, { once: true });
+      video.addEventListener(
+        "error",
+        () => {
+          window.clearTimeout(timeout);
+          reject(
+            new Error(
+              "This browser cannot decode that video codec for cover extraction. Please select a still photo alongside the video.",
+            ),
+          );
+        },
+        { once: true },
+      );
+      video.load();
+    });
+
+    const targetTime =
+      Number.isFinite(video.duration) && video.duration > 0.25
+        ? Math.min(0.12, video.duration / 4)
+        : 0;
+    if (targetTime > 0) {
+      await new Promise<void>((resolve) => {
+        const timeout = window.setTimeout(resolve, 1200);
+        video.addEventListener(
+          "seeked",
+          () => {
+            window.clearTimeout(timeout);
+            resolve();
+          },
+          { once: true },
+        );
+        try {
+          video.currentTime = targetTime;
+        } catch {
+          window.clearTimeout(timeout);
+          resolve();
+        }
+      });
+    }
+
+    const width = video.videoWidth;
+    const height = video.videoHeight;
+    if (!width || !height) {
+      throw new Error("Could not read video dimensions for cover image.");
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Canvas context unavailable.");
+    }
+    ctx.drawImage(video, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>((resolveBlob) =>
+      canvas.toBlob(resolveBlob, "image/jpeg", 0.94),
+    );
+    if (!blob) {
+      throw new Error("Failed to encode video cover frame.");
+    }
+
+    const coverName = videoFile.name.replace(/\.[^.]+$/, "") + ".jpg";
+    return new File([blob], coverName, { type: "image/jpeg" });
+  } finally {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 export class MomentStudioController {
   private dialog: HTMLDialogElement | null = null;
   private abortController = new AbortController();
   private authState: AuthStatusResponse | null = null;
   private selectedFile: File | null = null;
+  private selectedLiveVideo: File | null = null;
   private previewObjectUrl: string | null = null;
   private formatOverride = "";
   private showBindFormInLoggedView = false;
+  private editingEntry: MomentEditableEntry | null = null;
+  private freshlyCreatedToken: { token: string; label: string } | null = null;
 
   mount(_gallery: HTMLElement) {
     const { signal } = this.abortController;
@@ -188,6 +327,24 @@ export class MomentStudioController {
   }
 
   async open() {
+    this.editingEntry = null;
+    this.selectedFile = null;
+    this.selectedLiveVideo = null;
+    this.formatOverride = "";
+    this.freshlyCreatedToken = null;
+    await this.openSheet();
+  }
+
+  async openEdit(entry: MomentEditableEntry) {
+    this.editingEntry = entry;
+    this.selectedFile = null;
+    this.selectedLiveVideo = null;
+    this.formatOverride = "";
+    this.freshlyCreatedToken = null;
+    await this.openSheet();
+  }
+
+  private async openSheet() {
     const dialog = this.ensureDialog();
     dialog.innerHTML = `
       <div class="moment-studio-sheet">
@@ -244,9 +401,11 @@ export class MomentStudioController {
 
     const heading = document.createElement("h2");
     heading.className = "moment-studio-heading";
-    heading.textContent = state?.authenticated
-      ? "Publish Moment"
-      : "Moment Passkey";
+    heading.textContent = !state?.authenticated
+      ? "Moment Passkey"
+      : this.editingEntry
+        ? "Edit Moment"
+        : "Publish Moment";
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -279,6 +438,8 @@ export class MomentStudioController {
       sheet.append(msg);
     } else if (!state.authenticated) {
       this.renderUnauthenticated(sheet, state);
+    } else if (this.editingEntry) {
+      this.renderEditEntry(sheet, state, this.editingEntry);
     } else {
       this.renderAuthenticatedUpload(sheet, state);
     }
@@ -609,16 +770,18 @@ export class MomentStudioController {
     const form = document.createElement("form");
     form.className = "moment-studio-form";
 
-    // 1. Photo Picker + Live Thumbnail
+    // 1. Photo / Live Photo / Short Video Picker + Preview
     const pickerWrap = document.createElement("label");
     pickerWrap.className = "moment-studio-dropzone";
 
     const fileInput = document.createElement("input");
     fileInput.type = "file";
-    // Intentional: omitting .heic prompts iOS Photos Picker to deliver full-res
-    // JPEG with EXIF preserved instead of undecodable HEVC streams.
-    fileInput.accept = "image/jpeg,image/png,image/webp,image/avif";
-    fileInput.required = true;
+    fileInput.multiple = true;
+    // Omitting .heic prompts iOS Photos Picker to deliver full-res JPEG with
+    // EXIF intact, while accepting .mov/.mp4 enables paired Live Photo or
+    // "Save as Video" uploads without server-side ffmpeg.
+    fileInput.accept =
+      "image/jpeg,image/png,image/webp,image/avif,video/quicktime,video/mp4,.mov,.mp4,.m4v";
     fileInput.className = "moment-sr-only";
 
     const previewImg = document.createElement("img");
@@ -628,14 +791,46 @@ export class MomentStudioController {
 
     const pickerText = document.createElement("span");
     pickerText.className = "moment-studio-dropzone-label";
-    pickerText.textContent = "Tap to choose photo from Camera Roll";
+    pickerText.textContent =
+      "Tap to choose photo, photo + .mov pair, or Live video (.mov/.mp4)";
 
     const exifSummary = document.createElement("span");
     exifSummary.className = "moment-studio-exif-banner";
     exifSummary.hidden = true;
 
     pickerWrap.append(fileInput, previewImg, pickerText);
-    form.append(pickerWrap, exifSummary);
+
+    // Optional Companion Live Photo Video Picker
+    const livePickerRow = document.createElement("div");
+    livePickerRow.className = "moment-studio-live-picker";
+
+    const livePickerLabel = document.createElement("span");
+    livePickerLabel.textContent = "Live Video: none (optional .mov / .mp4)";
+
+    const livePickerActions = document.createElement("div");
+    livePickerActions.className = "moment-studio-live-picker-actions";
+
+    const liveVideoInput = document.createElement("input");
+    liveVideoInput.type = "file";
+    liveVideoInput.accept = "video/quicktime,video/mp4,.mov,.mp4,.m4v";
+    liveVideoInput.className = "moment-sr-only";
+
+    const chooseLiveBtn = document.createElement("button");
+    chooseLiveBtn.type = "button";
+    chooseLiveBtn.className = "moment-studio-pill-btn";
+    chooseLiveBtn.textContent = "+ Attach .mov / .mp4";
+    chooseLiveBtn.addEventListener("click", () => liveVideoInput.click());
+
+    const clearLiveBtn = document.createElement("button");
+    clearLiveBtn.type = "button";
+    clearLiveBtn.className = "moment-studio-link-btn";
+    clearLiveBtn.textContent = "Remove";
+    clearLiveBtn.hidden = true;
+
+    livePickerActions.append(chooseLiveBtn, clearLiveBtn);
+    livePickerRow.append(liveVideoInput, livePickerLabel, livePickerActions);
+
+    form.append(pickerWrap, livePickerRow, exifSummary);
 
     // 2. Primary fields
     const makeInput = (
@@ -643,21 +838,37 @@ export class MomentStudioController {
       name: string,
       placeholder = "",
       required = false,
+      type = "text",
     ) => {
       const wrap = document.createElement("label");
       wrap.className = "moment-studio-field";
       const span = document.createElement("span");
       span.textContent = labelText;
       const input = document.createElement("input");
-      input.type = "text";
+      input.type = type;
       input.name = name;
-      input.placeholder = placeholder;
+      if (placeholder) input.placeholder = placeholder;
       input.required = required;
+      if (type === "datetime-local") input.step = "1";
       wrap.append(span, input);
       return { wrap, input };
     };
 
     const titleField = makeInput("Title *", "title", "Photo title", true);
+    const takenAtField = makeInput(
+      "Capture Time (排序依据，最新在最上方)",
+      "takenAt",
+      "",
+      false,
+      "datetime-local",
+    );
+
+    const missingDateWarning = document.createElement("p");
+    missingDateWarning.className = "moment-studio-warning";
+    missingDateWarning.hidden = true;
+    missingDateWarning.textContent =
+      "未从文件检测到原始拍摄时间（如微信保存图），请手动选择拍摄日期；留空将按当前上传时间排在最上方。";
+
     const locationField = makeInput(
       "Location",
       "location",
@@ -715,11 +926,6 @@ export class MomentStudioController {
     const exifGrid = document.createElement("div");
     exifGrid.className = "moment-studio-grid";
 
-    const takenAtField = makeInput(
-      "Capture Time",
-      "takenAt",
-      "YYYY-MM-DD HH:mm",
-    );
     const albumField = makeInput("Album", "album", "e.g. Night");
     const deviceField = makeInput(
       "Device / Camera",
@@ -741,7 +947,6 @@ export class MomentStudioController {
     );
 
     exifGrid.append(
-      takenAtField.wrap,
       albumField.wrap,
       deviceField.wrap,
       lensField.wrap,
@@ -763,6 +968,8 @@ export class MomentStudioController {
 
     form.append(
       titleField.wrap,
+      takenAtField.wrap,
+      missingDateWarning,
       locationField.wrap,
       gpsBox,
       captionWrap,
@@ -771,27 +978,31 @@ export class MomentStudioController {
       publishBtn,
     );
 
-    fileInput.addEventListener("change", async () => {
-      const rawFile = fileInput.files?.[0];
-      if (!rawFile) return;
+    const syncLiveVideoUi = () => {
+      if (this.selectedLiveVideo) {
+        livePickerLabel.textContent = `Live Video: ${this.selectedLiveVideo.name} (${formatByteLabel(this.selectedLiveVideo.size)})`;
+        chooseLiveBtn.textContent = "Replace";
+        clearLiveBtn.hidden = false;
+        liveToggle.cb.checked = true;
+      } else {
+        livePickerLabel.textContent = "Live Video: none (optional .mov / .mp4)";
+        chooseLiveBtn.textContent = "+ Attach .mov / .mp4";
+        clearLiveBtn.hidden = true;
+      }
+    };
 
-      this.revokePreviewUrl();
-      const { uploadFile, originalFormatOverride } =
-        await normalizeSelectedImageFile(rawFile);
-      this.selectedFile = uploadFile;
-      this.formatOverride = originalFormatOverride ?? "";
-
-      this.previewObjectUrl = URL.createObjectURL(uploadFile);
-      previewImg.src = this.previewObjectUrl;
-      previewImg.hidden = false;
-      pickerText.textContent = `${rawFile.name} (Tap to replace)`;
-
+    const runInspect = async (
+      photoFile: File | null,
+      videoFile: File | null,
+    ) => {
+      if (!photoFile && !videoFile) return;
       exifSummary.hidden = false;
-      exifSummary.textContent = "Reading Apple Photos EXIF metadata…";
+      exifSummary.textContent = "Reading EXIF & QuickTime metadata…";
 
       try {
         const inspectForm = new FormData();
-        inspectForm.set("photo", uploadFile);
+        if (photoFile) inspectForm.set("photo", photoFile);
+        if (videoFile) inspectForm.set("liveVideo", videoFile);
         const res = await fetch("/api/moment/inspect", {
           method: "POST",
           credentials: "same-origin",
@@ -804,64 +1015,160 @@ export class MomentStudioController {
 
         if (!res.ok) {
           exifSummary.textContent =
-            info.message || "Could not inspect photo metadata.";
+            info.message || "Could not inspect media metadata.";
           return;
         }
 
-        if (!titleField.input.value.trim()) {
+        if (!titleField.input.value.trim() && info.suggestedTitle) {
           titleField.input.value = info.suggestedTitle;
         }
-        takenAtField.input.value = info.takenAt;
-        deviceField.input.value = info.device;
-        lensField.input.value = info.lens;
-        isoField.input.value = info.iso;
-        focalField.input.value = info.focalLength;
-        evField.input.value = info.ev;
-        apertureField.input.value = info.aperture;
-        shutterField.input.value = info.shutter;
-        formatField.input.value = this.formatOverride || info.format;
-        colorSpaceField.input.value = info.colorSpace;
+        const localTaken = toDateTimeLocalValue(info.takenAt);
+        if (localTaken) {
+          takenAtField.input.value = localTaken;
+          missingDateWarning.hidden = true;
+        } else if (!takenAtField.input.value) {
+          missingDateWarning.hidden = false;
+        }
 
-        const detectedParts = [
-          info.device,
-          info.focalLength,
-          info.aperture,
-          info.shutter,
-          info.iso,
-          info.megapixels,
-          info.dimensions,
-          this.formatOverride || info.format,
-          info.colorSpace,
-        ].filter(Boolean);
-        exifSummary.textContent =
-          detectedParts.length > 0
-            ? `EXIF: ${detectedParts.join(" · ")}`
-            : "Photo ready (no embedded camera EXIF found; fill optional fields below).";
+        if (photoFile) {
+          deviceField.input.value = info.device;
+          lensField.input.value = info.lens;
+          isoField.input.value = info.iso;
+          focalField.input.value = info.focalLength;
+          evField.input.value = info.ev;
+          apertureField.input.value = info.aperture;
+          shutterField.input.value = info.shutter;
+          formatField.input.value = this.formatOverride || info.format;
+          colorSpaceField.input.value = info.colorSpace;
 
-        if (info.hasGps && info.coordinates) {
-          gpsBox.hidden = false;
-          gpsCheck.checked = false;
-          gpsText.textContent = `Publish exact GPS (${info.coordinates}${info.altitude ? ` · ${info.altitude}` : ""}) — off by default for privacy`;
-        } else {
-          gpsBox.hidden = true;
-          gpsCheck.checked = false;
+          const detectedParts = [
+            info.takenAt ? info.takenAt.slice(0, 16) : "",
+            info.device,
+            info.focalLength,
+            info.aperture,
+            info.shutter,
+            info.iso,
+            info.megapixels,
+            info.dimensions,
+            this.formatOverride || info.format,
+            info.colorSpace,
+          ].filter(Boolean);
+          exifSummary.textContent =
+            detectedParts.length > 0
+              ? `EXIF: ${detectedParts.join(" · ")}`
+              : "Photo ready (no embedded camera EXIF found; fill optional fields below).";
+
+          if (info.hasGps && info.coordinates) {
+            gpsBox.hidden = false;
+            gpsCheck.checked = false;
+            gpsText.textContent = `Publish exact GPS (${info.coordinates}${info.altitude ? ` · ${info.altitude}` : ""}) — off by default for privacy`;
+          } else {
+            gpsBox.hidden = true;
+            gpsCheck.checked = false;
+          }
+        } else if (info.takenAt) {
+          exifSummary.textContent = `Live video capture time: ${info.takenAt}`;
         }
       } catch {
-        exifSummary.textContent = "Photo selected (offline preview).";
+        exifSummary.textContent = "Media selected (offline preview).";
       }
+    };
+
+    clearLiveBtn.addEventListener("click", () => {
+      this.selectedLiveVideo = null;
+      liveVideoInput.value = "";
+      syncLiveVideoUi();
+    });
+
+    liveVideoInput.addEventListener("change", async () => {
+      const picked = liveVideoInput.files?.[0];
+      if (!picked) return;
+      this.selectedLiveVideo = picked;
+      syncLiveVideoUi();
+      if (!takenAtField.input.value) {
+        await runInspect(null, picked);
+      }
+    });
+
+    fileInput.addEventListener("change", async () => {
+      const pickedFiles = Array.from(fileInput.files ?? []);
+      if (pickedFiles.length === 0) return;
+
+      const pickedImage = pickedFiles.find((f) => !isVideoFile(f)) ?? null;
+      const pickedVideo = pickedFiles.find((f) => isVideoFile(f)) ?? null;
+
+      this.revokePreviewUrl();
+      missingDateWarning.hidden = true;
+
+      let uploadPhoto: File | null = null;
+      let originalFormatOverride = "";
+
+      if (pickedImage) {
+        const normalized = await normalizeSelectedImageFile(pickedImage);
+        uploadPhoto = normalized.uploadFile;
+        originalFormatOverride = normalized.originalFormatOverride ?? "";
+        if (pickedVideo) {
+          this.selectedLiveVideo = pickedVideo;
+        }
+      } else if (pickedVideo) {
+        exifSummary.hidden = false;
+        exifSummary.textContent =
+          "Extracting crisp cover frame from Live video…";
+        try {
+          uploadPhoto = await extractPosterFrameFromVideo(pickedVideo);
+          originalFormatOverride = "Live Video";
+          this.selectedLiveVideo = pickedVideo;
+        } catch (error) {
+          exifSummary.textContent =
+            error instanceof Error
+              ? error.message
+              : "Could not extract cover frame from video.";
+          return;
+        }
+      }
+
+      if (!uploadPhoto) return;
+
+      this.selectedFile = uploadPhoto;
+      this.formatOverride = originalFormatOverride;
+      syncLiveVideoUi();
+
+      this.previewObjectUrl = URL.createObjectURL(uploadPhoto);
+      previewImg.src = this.previewObjectUrl;
+      previewImg.hidden = false;
+      pickerText.textContent = this.selectedLiveVideo
+        ? `${uploadPhoto.name} + LIVE (${this.selectedLiveVideo.name}) — Tap to replace`
+        : `${uploadPhoto.name} (Tap to replace)`;
+
+      await runInspect(uploadPhoto, this.selectedLiveVideo);
     });
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const photoToUpload = this.selectedFile ?? fileInput.files?.[0];
-      if (!photoToUpload) return;
+      const photoToUpload = this.selectedFile;
+      if (!photoToUpload) {
+        this.render("Please choose a photo or Live video first.");
+        return;
+      }
 
       publishBtn.disabled = true;
-      publishBtn.textContent = "Uploading & optimizing WebP…";
+      publishBtn.textContent = this.selectedLiveVideo
+        ? "Uploading photo + Live clip…"
+        : "Uploading & optimizing WebP…";
 
       try {
         const submitData = new FormData(form);
         submitData.set("photo", photoToUpload);
+        const formattedTaken = fromDateTimeLocalValue(takenAtField.input.value);
+        if (formattedTaken) {
+          submitData.set("takenAt", formattedTaken);
+        } else {
+          submitData.delete("takenAt");
+        }
+        if (this.selectedLiveVideo) {
+          submitData.set("liveVideo", this.selectedLiveVideo);
+          submitData.set("livePhoto", "true");
+        }
         const res = await fetch("/api/moment/entries", {
           method: "POST",
           credentials: "same-origin",
@@ -892,7 +1199,10 @@ export class MomentStudioController {
 
     container.append(form);
 
-    // 4. Device Management & Logout Footer
+    // 4. iOS Shortcuts Live Photo Direct Upload Section
+    container.append(this.createShortcutSection(state, csrfToken));
+
+    // 5. Device Management & Logout Footer
     const footer = document.createElement("footer");
     footer.className = "moment-studio-footer";
 
@@ -939,5 +1249,349 @@ export class MomentStudioController {
     if (this.showBindFormInLoggedView) {
       container.append(this.createBindPasskeyForm(false));
     }
+  }
+
+  private createShortcutSection(
+    state: AuthStatusResponse,
+    csrfToken: string,
+  ): HTMLElement {
+    const details = document.createElement("details");
+    details.className = "moment-studio-details";
+    if (this.freshlyCreatedToken) details.open = true;
+
+    const summary = document.createElement("summary");
+    summary.textContent = "iOS 快捷指令直传真·实况（Token 与配置）";
+
+    const box = document.createElement("div");
+    box.className = "moment-studio-shortcut-box";
+
+    const endpointUrl = `${window.location.origin}/api/moment/entries`;
+    const endpointHint = document.createElement("div");
+    endpointHint.textContent = "上传接口 URL：";
+    const endpointCode = document.createElement("code");
+    endpointCode.className = "moment-studio-code";
+    endpointCode.textContent = endpointUrl;
+    box.append(endpointHint, endpointCode);
+
+    const createBtn = document.createElement("button");
+    createBtn.type = "button";
+    createBtn.className = "moment-studio-pill-btn";
+    createBtn.textContent = "+ 生成 iOS 快捷指令 Token";
+    createBtn.addEventListener("click", async () => {
+      createBtn.disabled = true;
+      try {
+        const res = await fetch("/api/moment/auth", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Moment-CSRF": csrfToken,
+          },
+          body: JSON.stringify({
+            action: "create-api-token",
+            label: "iOS 快捷指令",
+          }),
+        });
+        const data = (await res.json()) as {
+          token?: string;
+          label?: string;
+          message?: string;
+        };
+        if (!res.ok || !data.token) {
+          this.render(data.message || "Failed to create API token.");
+          return;
+        }
+        this.freshlyCreatedToken = {
+          token: data.token,
+          label: data.label ?? "iOS 快捷指令",
+        };
+        await this.refreshAuthState();
+        this.render();
+      } catch {
+        this.render("Network error creating Shortcut token.");
+      }
+    });
+    box.append(createBtn);
+
+    if (this.freshlyCreatedToken) {
+      const reveal = document.createElement("div");
+      reveal.className = "moment-studio-token-reveal";
+      const note = document.createElement("span");
+      note.textContent = "请立即复制保存（关闭后不再显示明文）：";
+      const code = document.createElement("code");
+      code.className = "moment-studio-code";
+      code.textContent = this.freshlyCreatedToken.token;
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "moment-studio-pill-btn";
+      copyBtn.textContent = "复制 Bearer Token";
+      copyBtn.addEventListener("click", () => {
+        void navigator.clipboard
+          ?.writeText(this.freshlyCreatedToken?.token ?? "")
+          .then(() => {
+            copyBtn.textContent = "已复制";
+          });
+      });
+      reveal.append(note, code, copyBtn);
+      box.append(reveal);
+    }
+
+    const tokens = state.apiTokens ?? [];
+    if (tokens.length > 0) {
+      const list = document.createElement("div");
+      list.className = "moment-studio-token-list";
+      for (const tok of tokens) {
+        const row = document.createElement("div");
+        row.className = "moment-studio-token-row";
+        const meta = document.createElement("span");
+        meta.textContent = `${tok.label} (${tok.id.slice(0, 10)})`;
+        const revokeBtn = document.createElement("button");
+        revokeBtn.type = "button";
+        revokeBtn.className = "moment-studio-link-btn";
+        revokeBtn.textContent = "吊销";
+        revokeBtn.addEventListener("click", async () => {
+          await fetch("/api/moment/auth", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Moment-CSRF": csrfToken,
+            },
+            body: JSON.stringify({ action: "delete-api-token", id: tok.id }),
+          });
+          await this.refreshAuthState();
+          this.render();
+        });
+        row.append(meta, revokeBtn);
+        list.append(row);
+      }
+      box.append(list);
+    }
+
+    const steps = document.createElement("ol");
+    steps.className = "moment-studio-shortcut-steps";
+    for (const stepText of [
+      "新建快捷指令 → 勾选「在共享表单中显示」，接收「图像」。",
+      "添加「转换图像」：将快捷指令输入转为 JPEG（开启「保留元数据」），记为静图。",
+      "添加「编码媒体」：输入选同一张快捷指令输入（自动提取实况 .mov 视频）。",
+      "添加「获取 URL 内容」：POST 到上方 URL，标头加 Authorization: Bearer <Token>，请求体选「表单」，字段 photo=静图、liveVideo=编码媒体。",
+    ]) {
+      const li = document.createElement("li");
+      li.textContent = stepText;
+      steps.append(li);
+    }
+    box.append(steps);
+
+    details.append(summary, box);
+    return details;
+  }
+
+  private renderEditEntry(
+    container: HTMLElement,
+    state: AuthStatusResponse,
+    entry: MomentEditableEntry,
+  ) {
+    const csrfToken = state.csrfToken ?? "";
+    const form = document.createElement("form");
+    form.className = "moment-studio-form";
+
+    const makeField = (
+      labelText: string,
+      name: string,
+      value: string,
+      type = "text",
+      required = false,
+    ) => {
+      const wrap = document.createElement("label");
+      wrap.className = "moment-studio-field";
+      const span = document.createElement("span");
+      span.textContent = labelText;
+      const input = document.createElement("input");
+      input.type = type;
+      input.name = name;
+      input.value = value;
+      input.required = required;
+      if (type === "datetime-local") input.step = "1";
+      wrap.append(span, input);
+      return { wrap, input };
+    };
+
+    const titleField = makeField("Title *", "title", entry.title, "text", true);
+    const takenAtField = makeField(
+      "Capture Time (修改后立即按新时间重排分组)",
+      "takenAt",
+      toDateTimeLocalValue(entry.dateIso),
+      "datetime-local",
+    );
+    const locationField = makeField("Location", "location", entry.location);
+    const albumField = makeField("Album", "album", entry.album);
+
+    const captionWrap = document.createElement("label");
+    captionWrap.className = "moment-studio-field";
+    const captionSpan = document.createElement("span");
+    captionSpan.textContent = "Caption";
+    const captionArea = document.createElement("textarea");
+    captionArea.name = "caption";
+    captionArea.rows = 2;
+    captionArea.value = entry.caption;
+    captionWrap.append(captionSpan, captionArea);
+
+    const togglesRow = document.createElement("div");
+    togglesRow.className = "moment-studio-toggles";
+    const makeCheck = (label: string, name: string, checked: boolean) => {
+      const lbl = document.createElement("label");
+      lbl.className = "moment-studio-toggle-chip";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.name = name;
+      cb.checked = checked;
+      const txt = document.createElement("span");
+      txt.textContent = label;
+      lbl.append(cb, txt);
+      return { lbl, cb };
+    };
+    const featuredToggle = makeCheck("Featured", "featured", entry.featured);
+    const liveToggle = makeCheck("LIVE", "livePhoto", entry.livePhoto);
+    togglesRow.append(featuredToggle.lbl, liveToggle.lbl);
+
+    // Optional Live Video attach/replace/remove
+    const liveRow = document.createElement("div");
+    liveRow.className = "moment-studio-live-picker";
+    const liveText = document.createElement("span");
+    liveText.textContent = entry.liveVideoSrc
+      ? "实况短片：已绑定（可替换或移除）"
+      : "实况短片：未绑定（可补传 .mov / .mp4）";
+
+    const liveInput = document.createElement("input");
+    liveInput.type = "file";
+    liveInput.accept = "video/quicktime,video/mp4,.mov,.mp4,.m4v";
+    liveInput.className = "moment-sr-only";
+
+    const liveBtns = document.createElement("div");
+    liveBtns.className = "moment-studio-live-picker-actions";
+    const attachBtn = document.createElement("button");
+    attachBtn.type = "button";
+    attachBtn.className = "moment-studio-pill-btn";
+    attachBtn.textContent = entry.liveVideoSrc
+      ? "替换短片"
+      : "+ 补传 .mov / .mp4";
+    attachBtn.addEventListener("click", () => liveInput.click());
+    liveBtns.append(attachBtn);
+
+    let removeExistingLiveVideo = false;
+    if (entry.liveVideoSrc) {
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "moment-studio-link-btn";
+      rmBtn.textContent = "移除短片";
+      rmBtn.addEventListener("click", () => {
+        removeExistingLiveVideo = true;
+        this.selectedLiveVideo = null;
+        liveText.textContent = "实况短片：保存后将移除";
+        rmBtn.hidden = true;
+      });
+      liveBtns.append(rmBtn);
+    }
+
+    liveInput.addEventListener("change", () => {
+      const picked = liveInput.files?.[0];
+      if (!picked) return;
+      this.selectedLiveVideo = picked;
+      removeExistingLiveVideo = false;
+      liveText.textContent = `待上传短片：${picked.name} (${formatByteLabel(picked.size)})`;
+      liveToggle.cb.checked = true;
+    });
+
+    liveRow.append(liveInput, liveText, liveBtns);
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "submit";
+    saveBtn.className = "moment-studio-primary-btn";
+    saveBtn.textContent = "Save Changes";
+
+    form.append(
+      titleField.wrap,
+      takenAtField.wrap,
+      locationField.wrap,
+      albumField.wrap,
+      captionWrap,
+      togglesRow,
+      liveRow,
+      saveBtn,
+    );
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving…";
+
+      try {
+        const formattedTaken = fromDateTimeLocalValue(takenAtField.input.value);
+        let res: Response;
+
+        if (this.selectedLiveVideo) {
+          const patchForm = new FormData();
+          patchForm.set("id", entry.id);
+          patchForm.set("title", titleField.input.value.trim());
+          if (formattedTaken) patchForm.set("takenAt", formattedTaken);
+          patchForm.set("location", locationField.input.value.trim());
+          patchForm.set("album", albumField.input.value.trim());
+          patchForm.set("caption", captionArea.value.trim());
+          patchForm.set(
+            "featured",
+            featuredToggle.cb.checked ? "true" : "false",
+          );
+          patchForm.set("livePhoto", "true");
+          patchForm.set("liveVideo", this.selectedLiveVideo);
+          res = await fetch("/api/moment/entries", {
+            method: "PATCH",
+            credentials: "same-origin",
+            headers: { "X-Moment-CSRF": csrfToken },
+            body: patchForm,
+          });
+        } else {
+          res = await fetch("/api/moment/entries", {
+            method: "PATCH",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Moment-CSRF": csrfToken,
+            },
+            body: JSON.stringify({
+              id: entry.id,
+              title: titleField.input.value.trim(),
+              takenAt: formattedTaken,
+              location: locationField.input.value.trim(),
+              album: albumField.input.value.trim(),
+              caption: captionArea.value.trim(),
+              featured: featuredToggle.cb.checked,
+              livePhoto: liveToggle.cb.checked,
+              removeLiveVideo: removeExistingLiveVideo,
+            }),
+          });
+        }
+
+        const payload = (await res.json()) as { message?: string };
+        if (!res.ok) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = "Save Changes";
+          this.render(payload.message || "Update failed.");
+          return;
+        }
+
+        this.close();
+        window.location.assign("/moment/");
+      } catch (error) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save Changes";
+        this.render(
+          error instanceof Error
+            ? error.message
+            : "Network error during update.",
+        );
+      }
+    });
+
+    container.append(form);
   }
 }

@@ -14,6 +14,8 @@ import {
   inspectLocalMomentImage,
   parseExifBuffer,
   parseFrontmatterImageValue,
+  parseQuickTimeCreationDate,
+  parseXmpCaptureDate,
 } from "../src/utils/moment-exif.ts";
 import { collectMomentExifManifest } from "./generate-moment-exif.ts";
 import {
@@ -222,6 +224,52 @@ test("parseExifBuffer decodes Apple iPhone IFD0, ExifSubIFD, and GPS tags and fa
   assert.deepEqual(parseExifBuffer(buf.subarray(0, 18)), {});
 });
 
+test("parseXmpCaptureDate and parseQuickTimeCreationDate extract fallback capture timestamps from XMP and Apple MOV boxes", () => {
+  const xmpXml = new TextEncoder().encode(
+    `<x:xmpmeta><rdf:RDF><rdf:Description photoshop:DateCreated="2026-09-14T20:18:45+08:00"/></rdf:RDF></x:xmpmeta>`,
+  );
+  assert.equal(parseXmpCaptureDate(xmpXml), "2026-09-14T20:18:45+08:00");
+
+  // Build minimal QuickTime MOV: ftyp + moov(meta(keys + ilst))
+  const makeBox = (type: string, payload: Buffer): Buffer => {
+    const out = Buffer.alloc(8 + payload.byteLength);
+    out.writeUInt32BE(out.byteLength, 0);
+    out.write(type, 4, "latin1");
+    payload.copy(out, 8);
+    return out;
+  };
+  const keyName = Buffer.from("com.apple.quicktime.creationdate", "utf8");
+  const keyEntry = Buffer.alloc(8 + keyName.byteLength);
+  keyEntry.writeUInt32BE(keyEntry.byteLength, 0);
+  keyEntry.write("mdta", 4, "latin1");
+  keyName.copy(keyEntry, 8);
+  const keysHeader = Buffer.alloc(8);
+  keysHeader.writeUInt32BE(1, 4);
+  const keysBox = makeBox("keys", Buffer.concat([keysHeader, keyEntry]));
+
+  const dateText = Buffer.from("2026-11-28T19:05:33+0800", "utf8");
+  const dataPayload = Buffer.concat([Buffer.alloc(8), dateText]);
+  const dataBox = makeBox("data", dataPayload);
+  const ilstItem = Buffer.alloc(8 + dataBox.byteLength);
+  ilstItem.writeUInt32BE(ilstItem.byteLength, 0);
+  ilstItem.writeUInt32BE(1, 4);
+  dataBox.copy(ilstItem, 8);
+  const ilstBox = makeBox("ilst", ilstItem);
+
+  const metaBox = makeBox("meta", Buffer.concat([keysBox, ilstBox]));
+  const moovBox = makeBox("moov", metaBox);
+  const ftypBox = makeBox("ftyp", Buffer.from("qt  \0\0\0\0qt  ", "latin1"));
+  const movBuffer = Buffer.concat([ftypBox, moovBox]);
+
+  const qtDate = parseQuickTimeCreationDate(movBuffer);
+  assert.ok(qtDate);
+  assert.equal(
+    qtDate.toISOString(),
+    new Date("2026-11-28T19:05:33+08:00").toISOString(),
+  );
+  assert.equal(parseQuickTimeCreationDate(new Uint8Array([1, 2, 3, 4])), null);
+});
+
 test("inspectLocalMomentImage reads disk size, dimensions, and format from local moment assets", async () => {
   const meta = await inspectLocalMomentImage(
     "src/content/moment/template/2026-03-starlight-observatory.md",
@@ -423,6 +471,18 @@ test("buildMomentArchive merges EXIF + frontmatter Apple Photos metadata, protec
 
   assert.equal(archive.totalCount, 3);
   assert.equal(archive.columns.length, 3);
+  assert.deepEqual(
+    archive.groups.map((g) => [g.key, g.label, g.count]),
+    [
+      ["2026-03", "2026.03", 1],
+      ["2026-01", "2026.01", 1],
+      ["2025-06", "2025.06", 1],
+    ],
+  );
+  assert.deepEqual(
+    archive.groups.flatMap((g) => g.items.map((item) => item.orderIndex)),
+    [0, 1, 2],
+  );
 
   // Masonry 3-column shortest-column assignment:
   // #0 newest-2026 (1.6) -> col 0
