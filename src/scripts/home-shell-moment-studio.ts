@@ -129,20 +129,8 @@ export class MomentStudioController {
   private formatOverride = "";
   private showBindFormInLoggedView = false;
 
-  mount(gallery: HTMLElement) {
+  mount(_gallery: HTMLElement) {
     const { signal } = this.abortController;
-
-    gallery.addEventListener(
-      "click",
-      (event) => {
-        const target = event.target;
-        if (!(target instanceof Element)) return;
-        if (target.closest("[data-moment-studio-open]")) {
-          void this.open();
-        }
-      },
-      { signal },
-    );
 
     window.addEventListener(
       "hashchange",
@@ -610,6 +598,12 @@ export class MomentStudioController {
     if (gallery instanceof HTMLElement && csrfToken) {
       gallery.dataset.momentAuthenticated = "true";
       gallery.dataset.momentCsrf = csrfToken;
+      const fab = gallery.querySelector("[data-moment-studio-open]");
+      if (fab instanceof HTMLElement) {
+        fab.dataset.momentStudioState = "authenticated";
+        fab.setAttribute("aria-label", "Add photo to Moment");
+        fab.setAttribute("title", "Add photo");
+      }
     }
 
     const form = document.createElement("form");
