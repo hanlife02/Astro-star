@@ -256,6 +256,39 @@ async function extractPosterFrameFromVideo(videoFile: File): Promise<File> {
   }
 }
 
+interface EditableMomentRecord {
+  id: string;
+  title: string;
+  caption: string;
+  takenAtMs: number;
+  takenAtInput: string;
+  displayTimestamp: string;
+  location: string;
+  coordinates: string;
+  altitude: string;
+  device: string;
+  lens: string;
+  iso: string;
+  focalLength: string;
+  ev: string;
+  aperture: string;
+  shutter: string;
+  dimensions: string;
+  megapixels: string;
+  format: string;
+  fileSize: string;
+  colorSpace: string;
+  hdr: boolean;
+  livePhoto: boolean;
+  liveVideoSrc: string;
+  raw: boolean;
+  mode: string;
+  album: string;
+  featured: boolean;
+  aspect: string;
+  thumbSrc: string;
+}
+
 export class MomentStudioController {
   private dialog: HTMLDialogElement | null = null;
   private abortController = new AbortController();
@@ -265,7 +298,14 @@ export class MomentStudioController {
   private previewObjectUrl: string | null = null;
   private formatOverride = "";
   private showBindFormInLoggedView = false;
-  private editingEntry: MomentEditableEntry | null = null;
+  private activeTab: "upload" | "manage" = "upload";
+  private managedEntries: EditableMomentRecord[] | null = null;
+  private loadingEntries = false;
+  private editingEntry: EditableMomentRecord | null = null;
+  private pendingEditId: string | null = null;
+  private openedDirectlyForEdit = false;
+  private hasPendingReload = false;
+  private statusNotice = "";
   private freshlyCreatedToken: { token: string; label: string } | null = null;
 
   mount(_gallery: HTMLElement) {
@@ -319,6 +359,10 @@ export class MomentStudioController {
     });
     dialog.addEventListener("close", () => {
       clearStudioHash();
+      if (this.hasPendingReload) {
+        this.hasPendingReload = false;
+        window.location.assign("/moment/");
+      }
     });
 
     document.body.append(dialog);
@@ -326,20 +370,94 @@ export class MomentStudioController {
     return dialog;
   }
 
-  async open() {
+  private syncGalleryAuthDataset() {
+    const state = this.authState;
+    const gallery = document.querySelector("[data-moment-gallery]");
+    if (!(gallery instanceof HTMLElement)) return;
+    if (state?.authenticated && state.csrfToken) {
+      gallery.dataset.momentAuthenticated = "true";
+      gallery.dataset.momentCsrf = state.csrfToken;
+      const fab = gallery.querySelector("[data-moment-studio-open]");
+      if (fab instanceof HTMLElement) {
+        fab.dataset.momentStudioState = "authenticated";
+        fab.setAttribute("aria-label", "Add or manage Moment photos");
+        fab.setAttribute("title", "Upload / Manage photos");
+      }
+    }
+  }
+
+  private async fetchManagedEntries(): Promise<EditableMomentRecord[]> {
+    this.loadingEntries = true;
+    try {
+      const res = await fetch("/api/moment/entries", {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as { entries?: EditableMomentRecord[] };
+      this.managedEntries = Array.isArray(data.entries) ? data.entries : [];
+      return this.managedEntries;
+    } catch {
+      return this.managedEntries ?? [];
+    } finally {
+      this.loadingEntries = false;
+    }
+  }
+
+  private async fetchSingleEditableEntry(
+    id: string,
+  ): Promise<EditableMomentRecord | null> {
+    try {
+      const res = await fetch(
+        `/api/moment/entries?id=${encodeURIComponent(id)}`,
+        {
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        },
+      );
+      if (!res.ok) return null;
+      const data = (await res.json()) as { entry?: EditableMomentRecord };
+      return data.entry ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async open(initialTab: "upload" | "manage" = "upload") {
+    this.activeTab = initialTab;
     this.editingEntry = null;
+    this.pendingEditId = null;
+    this.openedDirectlyForEdit = false;
     this.selectedFile = null;
     this.selectedLiveVideo = null;
     this.formatOverride = "";
+    this.statusNotice = "";
     this.freshlyCreatedToken = null;
     await this.openSheet();
   }
 
   async openEdit(entry: MomentEditableEntry) {
-    this.editingEntry = entry;
+    this.activeTab = "manage";
+    this.editingEntry = null;
+    this.pendingEditId = entry.id;
+    this.openedDirectlyForEdit = true;
     this.selectedFile = null;
     this.selectedLiveVideo = null;
     this.formatOverride = "";
+    this.statusNotice = "";
+    this.freshlyCreatedToken = null;
+    await this.openSheet();
+  }
+
+  async openEditById(entryId: string) {
+    this.activeTab = "manage";
+    this.editingEntry = null;
+    this.pendingEditId = entryId;
+    this.openedDirectlyForEdit = true;
+    this.selectedFile = null;
+    this.selectedLiveVideo = null;
+    this.formatOverride = "";
+    this.statusNotice = "";
     this.freshlyCreatedToken = null;
     await this.openSheet();
   }
@@ -364,7 +482,27 @@ export class MomentStudioController {
     }
 
     await this.refreshAuthState();
+    await this.hydrateAuthenticatedState();
     this.render();
+  }
+
+  private async hydrateAuthenticatedState() {
+    if (!this.authState?.authenticated) return;
+    this.syncGalleryAuthDataset();
+    if (this.pendingEditId) {
+      const targetId = this.pendingEditId;
+      const loaded = await this.fetchSingleEditableEntry(targetId);
+      if (loaded) {
+        this.editingEntry = loaded;
+        this.pendingEditId = null;
+      } else {
+        this.pendingEditId = null;
+        this.activeTab = "manage";
+        await this.fetchManagedEntries();
+      }
+      return;
+    }
+    await this.fetchManagedEntries();
   }
 
   close() {
@@ -404,8 +542,10 @@ export class MomentStudioController {
     heading.textContent = !state?.authenticated
       ? "Moment Passkey"
       : this.editingEntry
-        ? "Edit Moment"
-        : "Publish Moment";
+        ? "编辑照片信息"
+        : this.activeTab === "manage"
+          ? "管理已上传照片"
+          : "Publish Moment";
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -416,6 +556,14 @@ export class MomentStudioController {
 
     header.append(heading, closeBtn);
     sheet.append(header);
+
+    if (this.statusNotice) {
+      const notice = document.createElement("p");
+      notice.className = "moment-studio-notice";
+      notice.setAttribute("role", "status");
+      notice.textContent = this.statusNotice;
+      sheet.append(notice);
+    }
 
     if (errorMessage) {
       const alert = document.createElement("p");
@@ -438,13 +586,65 @@ export class MomentStudioController {
       sheet.append(msg);
     } else if (!state.authenticated) {
       this.renderUnauthenticated(sheet, state);
-    } else if (this.editingEntry) {
-      this.renderEditEntry(sheet, state, this.editingEntry);
     } else {
-      this.renderAuthenticatedUpload(sheet, state);
+      this.syncGalleryAuthDataset();
+      if (!this.openedDirectlyForEdit) {
+        sheet.append(this.createModeTabs());
+      }
+      if (this.editingEntry) {
+        this.renderEditEntry(sheet, state, this.editingEntry);
+      } else if (this.activeTab === "manage") {
+        this.renderManageEntries(sheet, state);
+      } else {
+        this.renderAuthenticatedUpload(sheet, state);
+      }
     }
 
     dialog.replaceChildren(sheet);
+  }
+
+  private createModeTabs(): HTMLElement {
+    const nav = document.createElement("div");
+    nav.className = "moment-studio-tabs";
+    nav.setAttribute("role", "tablist");
+
+    const uploadTab = document.createElement("button");
+    uploadTab.type = "button";
+    uploadTab.className = "moment-studio-tab";
+    uploadTab.setAttribute("role", "tab");
+    const isUploadActive = this.activeTab === "upload" && !this.editingEntry;
+    uploadTab.setAttribute("aria-selected", isUploadActive ? "true" : "false");
+    uploadTab.textContent = "上传新照片";
+    uploadTab.addEventListener("click", () => {
+      this.activeTab = "upload";
+      this.editingEntry = null;
+      this.statusNotice = "";
+      this.render();
+    });
+
+    const countLabel =
+      this.managedEntries !== null ? ` (${this.managedEntries.length})` : "";
+    const manageTab = document.createElement("button");
+    manageTab.type = "button";
+    manageTab.className = "moment-studio-tab";
+    manageTab.setAttribute("role", "tab");
+    const isManageActive =
+      this.activeTab === "manage" || Boolean(this.editingEntry);
+    manageTab.setAttribute("aria-selected", isManageActive ? "true" : "false");
+    manageTab.textContent = `管理 / 编辑已上传${countLabel}`;
+    manageTab.addEventListener("click", async () => {
+      this.activeTab = "manage";
+      this.editingEntry = null;
+      this.statusNotice = "";
+      this.render();
+      if (this.managedEntries === null) {
+        await this.fetchManagedEntries();
+        this.render();
+      }
+    });
+
+    nav.append(uploadTab, manageTab);
+    return nav;
   }
 
   private renderUnauthenticated(
@@ -656,6 +856,7 @@ export class MomentStudioController {
 
       this.showBindFormInLoggedView = false;
       await this.refreshAuthState();
+      await this.hydrateAuthenticatedState();
       this.render();
     } catch (error) {
       this.render(
@@ -742,6 +943,7 @@ export class MomentStudioController {
       }
 
       await this.refreshAuthState();
+      await this.hydrateAuthenticatedState();
       this.render();
     } catch (error) {
       this.render(
@@ -1386,12 +1588,185 @@ export class MomentStudioController {
     return details;
   }
 
+  private renderManageEntries(
+    container: HTMLElement,
+    state: AuthStatusResponse,
+  ) {
+    const csrfToken = state.csrfToken ?? "";
+
+    if (this.loadingEntries && this.managedEntries === null) {
+      const loading = document.createElement("p");
+      loading.className = "moment-studio-status";
+      loading.textContent = "正在加载已上传照片…";
+      container.append(loading);
+      return;
+    }
+
+    const entries = this.managedEntries ?? [];
+    if (entries.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "moment-studio-status";
+      empty.textContent = "还没有通过网页或快捷指令上传的照片。";
+      container.append(empty);
+      return;
+    }
+
+    const hint = document.createElement("p");
+    hint.className = "moment-studio-hint";
+    hint.textContent =
+      "点击任意照片即可修改标题、拍摄时间、地点、EXIF 参数或补传实况短片；修改后关闭弹窗会自动刷新画廊排序。";
+    container.append(hint);
+
+    const list = document.createElement("div");
+    list.className = "moment-studio-manage-list";
+
+    for (const item of entries) {
+      const row = document.createElement("div");
+      row.className = "moment-studio-manage-item";
+
+      if (item.thumbSrc) {
+        const thumb = document.createElement("img");
+        thumb.className = "moment-studio-manage-thumb";
+        thumb.src = item.thumbSrc;
+        thumb.alt = item.title;
+        thumb.loading = "lazy";
+        thumb.decoding = "async";
+        row.append(thumb);
+      }
+
+      const info = document.createElement("div");
+      info.className = "moment-studio-manage-info";
+
+      const titleLine = document.createElement("div");
+      titleLine.className = "moment-studio-manage-title-row";
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "moment-studio-manage-title";
+      titleSpan.textContent = item.title;
+      titleLine.append(titleSpan);
+
+      if (item.liveVideoSrc) {
+        const liveTag = document.createElement("span");
+        liveTag.className = "moment-studio-mini-badge";
+        liveTag.textContent = "LIVE";
+        titleLine.append(liveTag);
+      }
+
+      const metaLine = document.createElement("span");
+      metaLine.className = "moment-studio-manage-meta";
+      metaLine.textContent = [item.displayTimestamp, item.location, item.device]
+        .filter(Boolean)
+        .join(" · ");
+
+      info.append(titleLine, metaLine);
+
+      const actions = document.createElement("div");
+      actions.className = "moment-studio-manage-actions";
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "moment-studio-pill-btn";
+      editBtn.textContent = "编辑";
+      editBtn.addEventListener("click", () => {
+        this.editingEntry = item;
+        this.selectedLiveVideo = null;
+        this.statusNotice = "";
+        this.render();
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "moment-studio-link-btn moment-studio-danger-link";
+      delBtn.textContent = "删除";
+      delBtn.addEventListener("click", async () => {
+        if (
+          typeof window.confirm === "function" &&
+          !window.confirm(`确定永久删除「${item.title}」吗？`)
+        ) {
+          return;
+        }
+        delBtn.disabled = true;
+        const res = await fetch("/api/moment/entries", {
+          method: "DELETE",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Moment-CSRF": csrfToken,
+          },
+          body: JSON.stringify({ id: item.id }),
+        });
+        if (res.ok) {
+          this.hasPendingReload = true;
+          this.managedEntries = (this.managedEntries ?? []).filter(
+            (e) => e.id !== item.id,
+          );
+          this.statusNotice = `已删除「${item.title}」`;
+          this.render();
+        } else {
+          delBtn.disabled = false;
+          this.render("删除失败，请重试。");
+        }
+      });
+
+      actions.append(editBtn, delBtn);
+      row.append(info, actions);
+      list.append(row);
+    }
+
+    container.append(list);
+  }
+
   private renderEditEntry(
     container: HTMLElement,
     state: AuthStatusResponse,
-    entry: MomentEditableEntry,
+    entry: EditableMomentRecord,
   ) {
     const csrfToken = state.csrfToken ?? "";
+
+    // Preview bar + Back to list button
+    const bar = document.createElement("div");
+    bar.className = "moment-studio-edit-bar";
+
+    if (entry.thumbSrc) {
+      const thumb = document.createElement("img");
+      thumb.className = "moment-studio-manage-thumb";
+      thumb.src = entry.thumbSrc;
+      thumb.alt = entry.title;
+      bar.append(thumb);
+    }
+
+    const barMeta = document.createElement("div");
+    barMeta.className = "moment-studio-manage-info";
+    const barTitle = document.createElement("span");
+    barTitle.className = "moment-studio-manage-title";
+    barTitle.textContent = entry.title;
+    const barSpecs = document.createElement("span");
+    barSpecs.className = "moment-studio-manage-meta";
+    barSpecs.textContent = [
+      entry.dimensions,
+      entry.megapixels,
+      entry.fileSize,
+      entry.displayTimestamp,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    barMeta.append(barTitle, barSpecs);
+    bar.append(barMeta);
+
+    if (!this.openedDirectlyForEdit) {
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "moment-studio-pill-btn";
+      backBtn.textContent = "← 返回列表";
+      backBtn.addEventListener("click", () => {
+        this.editingEntry = null;
+        this.selectedLiveVideo = null;
+        this.statusNotice = "";
+        this.render();
+      });
+      bar.append(backBtn);
+    }
+    container.append(bar);
+
     const form = document.createElement("form");
     form.className = "moment-studio-form";
 
@@ -1401,6 +1776,7 @@ export class MomentStudioController {
       value: string,
       type = "text",
       required = false,
+      placeholder = "",
     ) => {
       const wrap = document.createElement("label");
       wrap.className = "moment-studio-field";
@@ -1410,6 +1786,7 @@ export class MomentStudioController {
       input.type = type;
       input.name = name;
       input.value = value;
+      if (placeholder) input.placeholder = placeholder;
       input.required = required;
       if (type === "datetime-local") input.step = "1";
       wrap.append(span, input);
@@ -1418,13 +1795,19 @@ export class MomentStudioController {
 
     const titleField = makeField("Title *", "title", entry.title, "text", true);
     const takenAtField = makeField(
-      "Capture Time (修改后立即按新时间重排分组)",
+      "Capture Time (修改后按新时间重新排序分组)",
       "takenAt",
-      toDateTimeLocalValue(entry.dateIso),
+      toDateTimeLocalValue(entry.takenAtInput),
       "datetime-local",
     );
-    const locationField = makeField("Location", "location", entry.location);
-    const albumField = makeField("Album", "album", entry.album);
+    const locationField = makeField(
+      "Location",
+      "location",
+      entry.location,
+      "text",
+      false,
+      "e.g. Shanghai · Bund",
+    );
 
     const captionWrap = document.createElement("label");
     captionWrap.className = "moment-studio-field";
@@ -1452,7 +1835,14 @@ export class MomentStudioController {
     };
     const featuredToggle = makeCheck("Featured", "featured", entry.featured);
     const liveToggle = makeCheck("LIVE", "livePhoto", entry.livePhoto);
-    togglesRow.append(featuredToggle.lbl, liveToggle.lbl);
+    const hdrToggle = makeCheck("HDR", "hdr", entry.hdr);
+    const rawToggle = makeCheck("RAW", "raw", entry.raw);
+    togglesRow.append(
+      featuredToggle.lbl,
+      liveToggle.lbl,
+      hdrToggle.lbl,
+      rawToggle.lbl,
+    );
 
     // Optional Live Video attach/replace/remove
     const liveRow = document.createElement("div");
@@ -1504,26 +1894,149 @@ export class MomentStudioController {
 
     liveRow.append(liveInput, liveText, liveBtns);
 
+    // Collapsible EXIF & Camera Metadata Fields
+    const exifDetails = document.createElement("details");
+    exifDetails.className = "moment-studio-details";
+    const exifSummary = document.createElement("summary");
+    exifSummary.textContent = "相机、曝光与画面详情（可手动补全或修改 EXIF）";
+    const exifGrid = document.createElement("div");
+    exifGrid.className = "moment-studio-grid";
+
+    const albumField = makeField(
+      "Album",
+      "album",
+      entry.album,
+      "text",
+      false,
+      "e.g. Night",
+    );
+    const deviceField = makeField(
+      "Device / Camera",
+      "device",
+      entry.device,
+      "text",
+      false,
+      "Apple iPhone 17 Pro",
+    );
+    const lensField = makeField(
+      "Lens",
+      "lens",
+      entry.lens,
+      "text",
+      false,
+      "Main Camera — 24 mm ƒ/1.78",
+    );
+    const isoField = makeField(
+      "ISO",
+      "iso",
+      entry.iso,
+      "text",
+      false,
+      "ISO 64",
+    );
+    const focalField = makeField(
+      "Focal Length",
+      "focalLength",
+      entry.focalLength,
+      "text",
+      false,
+      "24 mm",
+    );
+    const evField = makeField("EV", "ev", entry.ev, "text", false, "0 ev");
+    const apertureField = makeField(
+      "Aperture",
+      "aperture",
+      entry.aperture,
+      "text",
+      false,
+      "ƒ/1.78",
+    );
+    const shutterField = makeField(
+      "Shutter",
+      "shutter",
+      entry.shutter,
+      "text",
+      false,
+      "1/125 s",
+    );
+    const modeField = makeField(
+      "Mode Badge",
+      "mode",
+      entry.mode,
+      "text",
+      false,
+      "e.g. Night Mode",
+    );
+    const formatField = makeField(
+      "Format",
+      "format",
+      entry.format,
+      "text",
+      false,
+      "HEIF / JPEG",
+    );
+    const colorSpaceField = makeField(
+      "Color Space",
+      "colorSpace",
+      entry.colorSpace,
+      "text",
+      false,
+      "Display P3",
+    );
+    const coordsField = makeField(
+      "Coordinates",
+      "coordinates",
+      entry.coordinates,
+      "text",
+      false,
+      "31.2304° N, 121.4737° E",
+    );
+    const altitudeField = makeField(
+      "Altitude",
+      "altitude",
+      entry.altitude,
+      "text",
+      false,
+      "15 m",
+    );
+
+    exifGrid.append(
+      albumField.wrap,
+      deviceField.wrap,
+      lensField.wrap,
+      isoField.wrap,
+      focalField.wrap,
+      evField.wrap,
+      apertureField.wrap,
+      shutterField.wrap,
+      modeField.wrap,
+      formatField.wrap,
+      colorSpaceField.wrap,
+      coordsField.wrap,
+      altitudeField.wrap,
+    );
+    exifDetails.append(exifSummary, exifGrid);
+
     const saveBtn = document.createElement("button");
     saveBtn.type = "submit";
     saveBtn.className = "moment-studio-primary-btn";
-    saveBtn.textContent = "Save Changes";
+    saveBtn.textContent = "保存修改";
 
     form.append(
       titleField.wrap,
       takenAtField.wrap,
       locationField.wrap,
-      albumField.wrap,
       captionWrap,
       togglesRow,
       liveRow,
+      exifDetails,
       saveBtn,
     );
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       saveBtn.disabled = true;
-      saveBtn.textContent = "Saving…";
+      saveBtn.textContent = "正在保存…";
 
       try {
         const formattedTaken = fromDateTimeLocalValue(takenAtField.input.value);
@@ -1537,10 +2050,24 @@ export class MomentStudioController {
           patchForm.set("location", locationField.input.value.trim());
           patchForm.set("album", albumField.input.value.trim());
           patchForm.set("caption", captionArea.value.trim());
+          patchForm.set("device", deviceField.input.value.trim());
+          patchForm.set("lens", lensField.input.value.trim());
+          patchForm.set("iso", isoField.input.value.trim());
+          patchForm.set("focalLength", focalField.input.value.trim());
+          patchForm.set("ev", evField.input.value.trim());
+          patchForm.set("aperture", apertureField.input.value.trim());
+          patchForm.set("shutter", shutterField.input.value.trim());
+          patchForm.set("mode", modeField.input.value.trim());
+          patchForm.set("format", formatField.input.value.trim());
+          patchForm.set("colorSpace", colorSpaceField.input.value.trim());
+          patchForm.set("coordinates", coordsField.input.value.trim());
+          patchForm.set("altitude", altitudeField.input.value.trim());
           patchForm.set(
             "featured",
             featuredToggle.cb.checked ? "true" : "false",
           );
+          patchForm.set("hdr", hdrToggle.cb.checked ? "true" : "false");
+          patchForm.set("raw", rawToggle.cb.checked ? "true" : "false");
           patchForm.set("livePhoto", "true");
           patchForm.set("liveVideo", this.selectedLiveVideo);
           res = await fetch("/api/moment/entries", {
@@ -1564,26 +2091,54 @@ export class MomentStudioController {
               location: locationField.input.value.trim(),
               album: albumField.input.value.trim(),
               caption: captionArea.value.trim(),
+              device: deviceField.input.value.trim(),
+              lens: lensField.input.value.trim(),
+              iso: isoField.input.value.trim(),
+              focalLength: focalField.input.value.trim(),
+              ev: evField.input.value.trim(),
+              aperture: apertureField.input.value.trim(),
+              shutter: shutterField.input.value.trim(),
+              mode: modeField.input.value.trim(),
+              format: formatField.input.value.trim(),
+              colorSpace: colorSpaceField.input.value.trim(),
+              coordinates: coordsField.input.value.trim(),
+              altitude: altitudeField.input.value.trim(),
               featured: featuredToggle.cb.checked,
+              hdr: hdrToggle.cb.checked,
+              raw: rawToggle.cb.checked,
               livePhoto: liveToggle.cb.checked,
               removeLiveVideo: removeExistingLiveVideo,
             }),
           });
         }
 
-        const payload = (await res.json()) as { message?: string };
+        const payload = (await res.json()) as {
+          message?: string;
+          entry?: EditableMomentRecord;
+        };
         if (!res.ok) {
           saveBtn.disabled = false;
-          saveBtn.textContent = "Save Changes";
+          saveBtn.textContent = "保存修改";
           this.render(payload.message || "Update failed.");
           return;
         }
 
-        this.close();
-        window.location.assign("/moment/");
+        if (this.openedDirectlyForEdit) {
+          this.hasPendingReload = false;
+          this.close();
+          window.location.assign("/moment/");
+          return;
+        }
+
+        this.hasPendingReload = true;
+        this.selectedLiveVideo = null;
+        this.editingEntry = null;
+        await this.fetchManagedEntries();
+        this.statusNotice = `已保存「${payload.entry?.title ?? titleField.input.value.trim()}」`;
+        this.render();
       } catch (error) {
         saveBtn.disabled = false;
-        saveBtn.textContent = "Save Changes";
+        saveBtn.textContent = "保存修改";
         this.render(
           error instanceof Error
             ? error.message
@@ -1593,5 +2148,51 @@ export class MomentStudioController {
     });
 
     container.append(form);
+
+    // Quick delete action at bottom of edit view
+    const footer = document.createElement("footer");
+    footer.className = "moment-studio-footer";
+    const idMeta = document.createElement("span");
+    idMeta.textContent = `ID: ${entry.id.slice(0, 14)}…`;
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "moment-studio-link-btn moment-studio-danger-link";
+    delBtn.textContent = "永久删除这张照片";
+    delBtn.addEventListener("click", async () => {
+      if (
+        typeof window.confirm === "function" &&
+        !window.confirm(`确定永久删除「${entry.title}」吗？`)
+      ) {
+        return;
+      }
+      delBtn.disabled = true;
+      const res = await fetch("/api/moment/entries", {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Moment-CSRF": csrfToken,
+        },
+        body: JSON.stringify({ id: entry.id }),
+      });
+      if (res.ok) {
+        if (this.openedDirectlyForEdit) {
+          this.hasPendingReload = false;
+          this.close();
+          window.location.assign("/moment/");
+          return;
+        }
+        this.hasPendingReload = true;
+        this.editingEntry = null;
+        await this.fetchManagedEntries();
+        this.statusNotice = `已删除「${entry.title}」`;
+        this.render();
+      } else {
+        delBtn.disabled = false;
+        this.render("删除失败，请重试。");
+      }
+    });
+    footer.append(idMeta, delBtn);
+    container.append(footer);
   }
 }

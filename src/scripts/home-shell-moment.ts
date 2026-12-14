@@ -877,7 +877,8 @@ export function initHomeShellMomentGallery(): void {
     }
   };
 
-  const closeLightbox = () => {
+  const closeLightbox = (options?: { restoreFocus?: boolean }) => {
+    const restoreFocus = options?.restoreFocus ?? true;
     const lightbox = document.getElementById(LIGHTBOX_ID);
     if (!isLightboxOpen() || !(lightbox instanceof HTMLElement)) return;
 
@@ -891,14 +892,16 @@ export function initHomeShellMomentGallery(): void {
       resetLightboxZoom(lightbox);
       lightbox.hidden = true;
       lightbox.dataset.lightboxState = "closed";
-      lastFocusedElement?.focus({ preventScroll: true });
+      if (restoreFocus) {
+        lastFocusedElement?.focus({ preventScroll: true });
+      }
       lastFocusedElement = null;
       triggers = [];
       activeIndex = -1;
       activeMeta = null;
     };
 
-    if (prefersReducedMotion()) {
+    if (prefersReducedMotion() || !restoreFocus) {
       finishClose();
       return;
     }
@@ -1071,6 +1074,19 @@ export function initHomeShellMomentGallery(): void {
       const target = event.target;
       if (!(target instanceof Element)) return;
 
+      const cardEditButton = target.closest("[data-moment-card-edit]");
+      if (cardEditButton instanceof HTMLButtonElement) {
+        const entryId = cardEditButton.dataset.momentCardEdit?.trim() || "";
+        if (!entryId) return;
+        event.stopPropagation();
+        stopCardLivePreview();
+        void ensureStudioLoaded().then((studio) => {
+          if (signal.aborted) return;
+          void studio?.openEditById(entryId);
+        });
+        return;
+      }
+
       const openButton = target.closest("[data-moment-open]");
       if (openButton instanceof HTMLButtonElement) {
         stopCardLivePreview();
@@ -1129,21 +1145,11 @@ export function initHomeShellMomentGallery(): void {
 
       const editBtn = target.closest("[data-moment-lightbox-edit='true']");
       if (editBtn instanceof HTMLButtonElement && activeMeta?.id) {
-        const editableEntry: MomentEditableEntry = {
-          id: activeMeta.id,
-          title: activeMeta.title ?? "",
-          caption: activeMeta.caption ?? "",
-          dateIso: activeMeta.dateIso ?? "",
-          location: activeMeta.location ?? "",
-          album: activeMeta.album ?? "",
-          featured: Boolean(activeMeta.featured),
-          livePhoto: Boolean(activeMeta.badges?.includes("LIVE")),
-          liveVideoSrc: activeMeta.liveVideoSrc ?? "",
-        };
-        closeLightbox();
+        const targetEntryId = activeMeta.id;
+        closeLightbox({ restoreFocus: false });
         void ensureStudioLoaded().then((studio) => {
           if (signal.aborted) return;
-          void studio?.openEdit(editableEntry);
+          void studio?.openEditById(targetEntryId);
         });
         return;
       }
@@ -1339,6 +1345,7 @@ export function initHomeShellMomentGallery(): void {
   let studioBootPromise: Promise<{
     open: () => Promise<void>;
     openEdit: (entry: MomentEditableEntry) => Promise<void>;
+    openEditById: (entryId: string) => Promise<void>;
   } | null> | null = null;
 
   const ensureStudioLoaded = () => {
