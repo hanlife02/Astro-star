@@ -17,6 +17,7 @@ import {
 } from "../src/pages/api/moment/auth.ts";
 import {
   DELETE as entriesDelete,
+  GET as entriesGet,
   PATCH as entriesPatch,
   POST as entriesPost,
 } from "../src/pages/api/moment/entries.ts";
@@ -838,7 +839,44 @@ test("iOS Shortcut Bearer token upload, Live Photo MOV Range 206 streaming, PATC
   );
   assert.equal(badRangeRes.status, 416);
 
-  // 5. PATCH capture time & title via authenticated session
+  // 5. GET /api/moment/entries requires authenticated session and returns full editable metadata
+  const unauthListRes = await entriesGet(
+    makeApiContext(new Request(`${origin}/api/moment/entries`)),
+  );
+  assert.equal(unauthListRes.status, 401);
+
+  const authListRes = await entriesGet(
+    makeApiContext(
+      new Request(`${origin}/api/moment/entries`, {
+        headers: { Cookie: sessionCookie },
+      }),
+    ),
+  );
+  assert.equal(authListRes.status, 200);
+  const authListJson = (await authListRes.json()) as {
+    entries: Array<{
+      id: string;
+      takenAtInput: string;
+      thumbSrc: string;
+      liveVideoSrc: string;
+    }>;
+  };
+  assert.equal(authListJson.entries.length, 1);
+  assert.equal(authListJson.entries[0].id, uploadedJson.id);
+  assert.equal(authListJson.entries[0].takenAtInput, "2026-10-03 18:22:15");
+  assert.match(authListJson.entries[0].thumbSrc, /^\/api\/moment\/media\//);
+  assert.match(authListJson.entries[0].liveVideoSrc, /-live\.mov$/);
+
+  const singleGetRes = await entriesGet(
+    makeApiContext(
+      new Request(`${origin}/api/moment/entries?id=${uploadedJson.id}`, {
+        headers: { Cookie: sessionCookie },
+      }),
+    ),
+  );
+  assert.equal(singleGetRes.status, 200);
+
+  // 6. PATCH capture time, title & full EXIF metadata via authenticated session
   const patchRes = await entriesPatch(
     makeApiContext(
       new Request(`${origin}/api/moment/entries`, {
@@ -854,14 +892,49 @@ test("iOS Shortcut Bearer token upload, Live Photo MOV Range 206 streaming, PATC
           title: "Autumn Dusk Live",
           takenAt: "2026-08-19 20:15:00",
           location: "Hangzhou",
+          device: "Apple iPhone 17 Pro",
+          lens: "Main Camera — 24 mm ƒ/1.78",
+          iso: "400",
+          focalLength: "24",
+          ev: "-0.3",
+          aperture: "1.78",
+          shutter: "1/125",
+          mode: "Night Mode",
+          format: "HEIF",
+          colorSpace: "Display P3",
+          hdr: true,
+          album: "Travel",
+          coordinates: "30.2741° N, 120.1551° E",
+          altitude: "18",
         }),
       }),
     ),
   );
   assert.equal(patchRes.status, 200);
+  const patchedPayload = (await patchRes.json()) as {
+    entry: {
+      device: string;
+      iso: string;
+      focalLength: string;
+      ev: string;
+      aperture: string;
+      shutter: string;
+      altitude: string;
+    };
+  };
+  assert.equal(patchedPayload.entry.device, "Apple iPhone 17 Pro");
+  assert.equal(patchedPayload.entry.iso, "ISO 400");
+  assert.equal(patchedPayload.entry.focalLength, "24 mm");
+  assert.equal(patchedPayload.entry.ev, "-0.3 ev");
+  assert.equal(patchedPayload.entry.aperture, "ƒ/1.78");
+  assert.equal(patchedPayload.entry.shutter, "1/125 s");
+  assert.equal(patchedPayload.entry.altitude, "18 m");
   const patchedEntry = store.getEntry(uploadedJson.id);
   assert.equal(patchedEntry?.title, "Autumn Dusk Live");
   assert.equal(patchedEntry?.location, "Hangzhou");
+  assert.equal(patchedEntry?.device, "Apple iPhone 17 Pro");
+  assert.equal(patchedEntry?.album, "Travel");
+  assert.equal(patchedEntry?.hdr, true);
   assert.equal(
     patchedEntry?.takenAtMs,
     new Date("2026-08-19T20:15:00+08:00").getTime(),
