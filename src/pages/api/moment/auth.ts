@@ -44,6 +44,7 @@ export const GET: APIRoute = ({ request }) => {
           lastUsedAt: item.lastUsedAt,
         }))
       : [],
+    apiTokens: session ? store.listApiTokens() : [],
   });
 };
 
@@ -125,6 +126,42 @@ export const POST: APIRoute = async (context) => {
     const removed = store.deletePasskey(credentialId);
     if (!removed) {
       return jsonReply({ message: "Passkey not found." }, 404);
+    }
+    return jsonReply({ ok: true });
+  }
+
+  if (action === "create-api-token") {
+    if (!isSessionAuthorized) {
+      return jsonReply({ message: "Authentication required." }, 401);
+    }
+    const label =
+      typeof body.label === "string" && body.label.trim()
+        ? body.label.trim()
+        : "iOS Shortcut";
+    const created = store.createApiToken(label);
+    return jsonReply(
+      {
+        ok: true,
+        id: created.id,
+        label: created.label,
+        token: created.token,
+        createdAt: created.createdAt,
+      },
+      201,
+    );
+  }
+
+  if (action === "delete-api-token") {
+    if (!isSessionAuthorized) {
+      return jsonReply({ message: "Authentication required." }, 401);
+    }
+    const id = typeof body.id === "string" ? body.id.trim() : "";
+    if (!id) {
+      return jsonReply({ message: "Missing token id." }, 400);
+    }
+    const removed = store.deleteApiToken(id);
+    if (!removed) {
+      return jsonReply({ message: "API token not found." }, 404);
     }
     return jsonReply({ ok: true });
   }

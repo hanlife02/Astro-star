@@ -64,6 +64,7 @@ const lightboxPayload = JSON.stringify({
   badges: item.badges,
   album: item.album,
   featured: item.featured,
+  liveVideoSrc: item.liveVideoSrc || "",
 });
 ---
 
@@ -86,6 +87,7 @@ const lightboxPayload = JSON.stringify({
     data-moment-open
     data-moment-order={String(item.orderIndex)}
     data-moment-full-src={item.fullSrc}
+    data-moment-live-src={item.liveVideoSrc || undefined}
     data-moment-title={item.title}
     data-moment-meta={lightboxPayload}
     aria-label={`View photo: ${item.title}`}
@@ -116,6 +118,35 @@ const lightboxPayload = JSON.stringify({
             fetchpriority={eager ? "high" : undefined}
             class="moment-card-image"
           />
+        )
+      }
+
+      {
+        item.liveVideoSrc && (
+          <span
+            class="moment-live-pill"
+            data-moment-live-pill
+            aria-hidden="true"
+          >
+            <svg
+              class="moment-live-icon"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            >
+              <circle cx="10" cy="10" r="2.6" />
+              <circle cx="10" cy="10" r="5.6" stroke-dasharray="1.8 1.8" />
+              <circle
+                cx="10"
+                cy="10"
+                r="8.4"
+                stroke-dasharray="1.4 2.2"
+                opacity="0.72"
+              />
+            </svg>
+            <span>LIVE</span>
+          </span>
         )
       }
 

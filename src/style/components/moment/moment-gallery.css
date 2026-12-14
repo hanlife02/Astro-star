@@ -55,6 +55,65 @@
   min-width: 0;
 }
 
+.moment-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(1.85rem, 3.2vw, 2.75rem);
+  min-width: 0;
+}
+
+.moment-month-group {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(0.85rem, 1.4vw, 1.15rem);
+  min-width: 0;
+}
+
+.moment-month-header {
+  display: flex;
+  align-items: center;
+  gap: 0.72rem;
+  min-width: 0;
+}
+
+.moment-month-label {
+  margin: 0;
+  flex: 0 0 auto;
+  padding: 0.2rem 0.56rem;
+  border: 1px solid color-mix(in srgb, var(--line) 16%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--article-paper-surface) 74%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: color-mix(in srgb, var(--line) 86%, transparent);
+  font-family: var(--moment-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  line-height: 1.3;
+}
+
+.moment-month-rule {
+  flex: 1 1 auto;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--line) 20%, transparent),
+    color-mix(in srgb, var(--line) 6%, transparent) 78%,
+    transparent
+  );
+}
+
+.moment-month-count {
+  flex: 0 0 auto;
+  color: color-mix(in srgb, var(--line) 50%, transparent);
+  font-family: var(--moment-mono);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+}
+
 .moment-grid {
   display: flex;
   flex-direction: column;
@@ -198,6 +257,100 @@ html[data-route-transitioning="true"] .moment-card {
   height: auto;
   max-height: 100%;
   object-fit: contain;
+}
+
+/* Live Photo Corner Pill & On-Demand Video Layer */
+.moment-card-live-video {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.28s ease;
+}
+
+.moment-card[data-live-playing="true"] .moment-card-live-video {
+  opacity: 1;
+}
+
+.moment-live-pill {
+  position: absolute;
+  top: 0.56rem;
+  left: 0.56rem;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.26rem;
+  padding: 0.16rem 0.44rem 0.16rem 0.34rem;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 999px;
+  background: rgba(12, 15, 20, 0.56);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #f8fafc;
+  font-family: var(--moment-mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  line-height: 1.25;
+  pointer-events: none;
+  transition:
+    opacity 0.22s ease,
+    border-color 0.22s ease,
+    background-color 0.22s ease;
+}
+
+.moment-live-icon {
+  width: 0.78rem;
+  height: 0.78rem;
+  flex: 0 0 auto;
+}
+
+.moment-card[data-live-playing="true"] .moment-live-pill {
+  opacity: 1;
+  border-color: rgba(250, 204, 21, 0.65);
+  background: rgba(12, 15, 20, 0.72);
+  color: #fef08a;
+}
+
+.moment-card[data-live-playing="true"] .moment-live-icon {
+  animation: moment-live-pulse 1.4s ease-in-out infinite;
+}
+
+@media (hover: hover) {
+  .moment-card:hover:not([data-live-playing="true"]) .moment-live-pill {
+    opacity: 0;
+  }
+
+  .moment-card[data-live-playing="true"]:hover .moment-card-overlay {
+    background: linear-gradient(
+      180deg,
+      rgba(10, 12, 16, 0.12) 0%,
+      transparent 35%,
+      transparent 68%,
+      rgba(10, 12, 16, 0.72) 100%
+    );
+  }
+
+  .moment-card[data-live-playing="true"]:hover .moment-overlay-top {
+    opacity: 0;
+  }
+}
+
+@keyframes moment-live-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+
+  50% {
+    transform: scale(1.12);
+    opacity: 0.72;
+  }
 }
 
 /* Hover / Focus Apple Photos Info Overlay */
@@ -807,6 +960,116 @@ html[data-route-transitioning="true"] .moment-card {
   transform: scale(1);
 }
 
+.moment-lightbox-media-frame {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.moment-lightbox-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.24s ease;
+}
+
+.moment-lightbox-video[hidden] {
+  display: none;
+}
+
+.moment-lightbox-media-frame[data-live-playing="true"] .moment-lightbox-video {
+  opacity: 1;
+}
+
+.moment-lightbox-live-controls {
+  position: absolute;
+  top: 0.65rem;
+  left: 0.65rem;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+}
+
+.moment-lightbox-live-controls[hidden] {
+  display: none;
+}
+
+.moment-lightbox-live-btn,
+.moment-lightbox-mute-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  height: 1.95rem;
+  padding: 0 0.62rem;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  background: rgba(12, 15, 20, 0.62);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: #f8fafc;
+  font-family: var(--moment-lb-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  cursor: pointer;
+  transition:
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    color 0.18s ease,
+    transform 0.18s ease;
+}
+
+.moment-lightbox-mute-btn {
+  width: 1.95rem;
+  padding: 0;
+  justify-content: center;
+  font-size: 0.78rem;
+}
+
+.moment-lightbox-live-btn[aria-pressed="true"] {
+  border-color: rgba(250, 204, 21, 0.75);
+  background: rgba(12, 15, 20, 0.8);
+  color: #fef08a;
+}
+
+.moment-lightbox-live-btn:focus-visible,
+.moment-lightbox-mute-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.moment-live-rings {
+  position: relative;
+  width: 0.78rem;
+  height: 0.78rem;
+  border: 1.5px dashed currentColor;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.moment-live-rings::after {
+  width: 0.32rem;
+  height: 0.32rem;
+  border: 1.4px solid currentColor;
+  border-radius: 999px;
+  content: "";
+}
+
+.moment-lightbox-media-frame[data-live-playing="true"] .moment-live-rings {
+  animation: moment-live-pulse 1.4s ease-in-out infinite;
+}
+
 .moment-lightbox-image {
   display: block;
   max-width: 100%;
@@ -1098,16 +1361,26 @@ html.moment-lightbox-open {
 @media (prefers-reduced-motion: reduce) {
   .moment-card,
   .moment-card-image,
+  .moment-card-live-video,
+  .moment-live-pill,
   .moment-card-overlay,
   .moment-overlay-top,
   .moment-overlay-bottom,
   .moment-card-corner,
   .moment-lightbox,
   .moment-lightbox-figure,
+  .moment-lightbox-video,
+  .moment-lightbox-live-btn,
+  .moment-lightbox-mute-btn,
   .moment-lightbox-info-toggle,
   .moment-lightbox-close,
   .moment-lightbox-nav {
     transition: none;
+  }
+
+  .moment-card[data-live-playing="true"] .moment-live-icon,
+  .moment-lightbox-media-frame[data-live-playing="true"] .moment-live-rings {
+    animation: none;
   }
 
   .moment-card:hover,
@@ -1126,21 +1399,37 @@ html.moment-lightbox-open {
   }
 }
 
-/* Lightbox Delete Button (Authenticated Owner Only) */
+/* Lightbox Edit & Delete Buttons (Authenticated Owner Only) */
+.moment-lightbox-edit,
 .moment-lightbox-delete {
   height: 2.4rem;
   padding: 0 0.78rem;
-  border: 1px solid color-mix(in srgb, #dc2626 36%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, #dc2626 8%, var(--paper));
-  color: #dc2626;
   font-size: 0.74rem;
   font-weight: 600;
   cursor: pointer;
 }
 
+.moment-lightbox-edit {
+  border: 1px solid color-mix(in srgb, var(--line) 24%, transparent);
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  color: var(--line);
+}
+
+.moment-lightbox-delete {
+  border: 1px solid color-mix(in srgb, #dc2626 36%, transparent);
+  background: color-mix(in srgb, #dc2626 8%, var(--paper));
+  color: #dc2626;
+}
+
+.moment-lightbox-edit[hidden],
 .moment-lightbox-delete[hidden] {
   display: none;
+}
+
+.moment-lightbox-edit:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--line) 48%, transparent);
+  outline-offset: 2px;
 }
 
 .moment-lightbox-delete:focus-visible {
@@ -1363,8 +1652,116 @@ html.moment-lightbox-open {
   border-radius: 7px;
   background: color-mix(in srgb, var(--line) 2.5%, var(--paper));
   color: var(--line);
+  color-scheme: light dark;
+  accent-color: var(--line);
   font: inherit;
   font-size: 1rem; /* >=16px prevents iOS Safari input auto-zoom */
+}
+
+.moment-studio-field textarea {
+  resize: vertical;
+}
+
+.moment-studio-warning {
+  margin: 0;
+  padding: 0.45rem 0.62rem;
+  border: 1px solid color-mix(in srgb, #d97706 38%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, #f59e0b 10%, transparent);
+  color: color-mix(in srgb, var(--line) 88%, #b45309);
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.moment-studio-warning[hidden] {
+  display: none;
+}
+
+.moment-studio-live-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.65rem;
+  padding: 0.52rem 0.68rem;
+  border: 1px dashed color-mix(in srgb, var(--line) 22%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--line) 2.5%, transparent);
+  font-size: 0.76rem;
+  color: color-mix(in srgb, var(--line) 80%, transparent);
+}
+
+.moment-studio-live-picker-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.moment-studio-pill-btn {
+  padding: 0.28rem 0.62rem;
+  border: 1px solid color-mix(in srgb, var(--line) 22%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--paper) 90%, transparent);
+  color: var(--line);
+  font: inherit;
+  font-size: 0.73rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.moment-studio-shortcut-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.58rem;
+  padding-top: 0.62rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--line) 78%, transparent);
+}
+
+.moment-studio-shortcut-steps {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.24rem;
+}
+
+.moment-studio-token-reveal {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--line) 24%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--line) 5%, transparent);
+}
+
+.moment-studio-code {
+  display: block;
+  overflow-x: auto;
+  padding: 0.35rem 0.5rem;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--line) 8%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  word-break: break-all;
+}
+
+.moment-studio-token-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.moment-studio-token-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.52rem;
+  border: 1px solid color-mix(in srgb, var(--line) 12%, transparent);
+  border-radius: 6px;
 }
 
 .moment-studio-gps-guard {

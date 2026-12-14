@@ -1,7 +1,9 @@
 import type { APIContext } from "astro";
 import {
+  getMomentClientKey,
   getMomentSettings,
   isTrustedMomentOrigin,
+  readMomentBearerToken,
   readMomentSessionToken,
 } from "./settings";
 import { getMomentStore, type MomentStore } from "./store";
@@ -117,5 +119,68 @@ export function requireAuthenticatedMomentWrite(
     store,
     sessionToken,
     settings: getMomentSettings(),
+  };
+}
+
+/**
+ * Authorize Moment photo uploads from either:
+ * 1. An authenticated Passkey browser session (Origin + Cookie + CSRF), or
+ * 2. A personal Bearer API Token (e.g. iOS Shortcuts Share Sheet).
+ */
+export function requireAuthenticatedMomentUpload(
+  context: Pick<APIContext, "request" | "clientAddress">,
+):
+  | {
+      ok: true;
+      mode: "session" | "api-token";
+      store: MomentStore;
+      settings: ReturnType<typeof getMomentSettings>;
+    }
+  | { ok: false; response: Response } {
+  const bearer = readMomentBearerToken(context.request);
+  if (bearer) {
+    const store = getMomentStore();
+    const clientKey = getMomentClientKey(context);
+    if (store.isRateLimited(clientKey)) {
+      return {
+        ok: false,
+        response: jsonReply(
+          {
+            message:
+              "Too many failed authentication attempts. Try again later.",
+          },
+          429,
+        ),
+      };
+    }
+
+    const tokenRow = store.verifyApiToken(bearer);
+    if (!tokenRow) {
+      store.recordAuthFailure(clientKey);
+      return {
+        ok: false,
+        response: jsonReply(
+          { message: "Invalid or revoked Shortcut API token." },
+          401,
+        ),
+      };
+    }
+
+    store.clearAuthFailures(clientKey);
+    return {
+      ok: true,
+      mode: "api-token",
+      store,
+      settings: getMomentSettings(),
+    };
+  }
+
+  const sessionAuth = requireAuthenticatedMomentWrite(context);
+  if (!sessionAuth.ok) return sessionAuth;
+  return {
+    ok: true,
+    mode: "session",
+    store: sessionAuth.store,
+    settings: sessionAuth.settings,
   };
 }

@@ -41,6 +41,7 @@ const TIFF_TYPE_SIZES: Record<number, number> = {
   7: 1, // UNDEFINED
   9: 4, // SLONG
   10: 8, // SRATIONAL
+  129: 1, // UTF-8 (Exif 3.0)
 };
 
 const FORMAT_LABELS: Record<string, string> = {
@@ -137,7 +138,7 @@ export function parseExifBuffer(input: Uint8Array): ParsedExifData {
     type: number,
     count: number,
   ): string | undefined => {
-    if (type !== 2) return undefined;
+    if (type !== 2 && type !== 129) return undefined;
     const loc = resolveValueOffset(entryOffset, type, count);
     if (!loc) return undefined;
     const slice = new Uint8Array(
@@ -256,7 +257,9 @@ export function parseExifBuffer(input: Uint8Array): ParsedExifData {
   });
 
   if (exifIfdOffset !== undefined && inBounds(exifIfdOffset, 2)) {
+    let digitizedDateTime: string | undefined;
     let fallbackOffsetTime: string | undefined;
+    let digitizedOffsetTime: string | undefined;
     walkIfd(exifIfdOffset, (tag, type, count, entryOffset) => {
       switch (tag) {
         case 0x829a: {
@@ -280,6 +283,11 @@ export function parseExifBuffer(input: Uint8Array): ParsedExifData {
           if (value !== undefined) result.dateTimeOriginal = value;
           break;
         }
+        case 0x9004: {
+          const value = readAscii(entryOffset, type, count);
+          if (value !== undefined) digitizedDateTime = value;
+          break;
+        }
         case 0x9010:
           fallbackOffsetTime = readAscii(entryOffset, type, count);
           break;
@@ -288,6 +296,9 @@ export function parseExifBuffer(input: Uint8Array): ParsedExifData {
           if (value !== undefined) result.offsetTimeOriginal = value;
           break;
         }
+        case 0x9012:
+          digitizedOffsetTime = readAscii(entryOffset, type, count);
+          break;
         case 0x9204: {
           const value = readRational(entryOffset, type, count);
           if (value !== undefined) result.exposureBias = value;
@@ -330,6 +341,12 @@ export function parseExifBuffer(input: Uint8Array): ParsedExifData {
         }
       }
     });
+    if (digitizedDateTime !== undefined) {
+      result.dateTimeOriginal ??= digitizedDateTime;
+    }
+    if (digitizedOffsetTime !== undefined) {
+      result.offsetTimeOriginal ??= digitizedOffsetTime;
+    }
     if (fallbackOffsetTime !== undefined) {
       result.offsetTimeOriginal ??= fallbackOffsetTime;
     }
@@ -411,6 +428,222 @@ function detectIccColorSpace(
   if (exifColorSpace) return exifColorSpace;
   if (sharpSpace === "srgb") return "sRGB";
   return undefined;
+}
+
+/**
+ * Extract capture timestamp from an embedded XMP XML packet when TIFF EXIF
+ * lacks DateTimeOriginal (common in edited or re-exported iOS / Lightroom photos).
+ */
+export function parseXmpCaptureDate(
+  xmp: Uint8Array | undefined,
+): string | undefined {
+  if (!xmp || xmp.byteLength === 0) return undefined;
+  const text = new TextDecoder("utf-8", { fatal: false }).decode(
+    xmp.subarray(0, Math.min(xmp.byteLength, 131_072)),
+  );
+  const tagNames = [
+    "exif:DateTimeOriginal",
+    "photoshop:DateCreated",
+    "xmp:CreateDate",
+    "exif:DateTimeDigitized",
+  ];
+  for (const tagName of tagNames) {
+    const attrRe = new RegExp(`${tagName}\\s*=\\s*["']([^"']+)["']`, "i");
+    const attrMatch = text.match(attrRe);
+    if (attrMatch?.[1]?.trim()) return attrMatch[1].trim();
+
+    const elemRe = new RegExp(`<${tagName}[^>]*>([^<]+)</${tagName}>`, "i");
+    const elemMatch = text.match(elemRe);
+    if (elemMatch?.[1]?.trim()) return elemMatch[1].trim();
+  }
+  return undefined;
+}
+
+const QUICKTIME_EPOCH_OFFSET_MS = Date.UTC(1904, 0, 1, 0, 0, 0);
+const MIN_PLAUSIBLE_MEDIA_MS = Date.UTC(2000, 0, 1);
+
+function parseIsoOrQuickTimeDateString(raw: string): Date | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  // Normalize "+0800" -> "+08:00"
+  const normalized = trimmed.replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
+  const parsed = new Date(normalized);
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getTime() < MIN_PLAUSIBLE_MEDIA_MS
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+/**
+ * Extract the authentic capture timestamp from an Apple QuickTime (.mov) or
+ * ISO BMFF (.mp4 / .m4v) video without requiring ffprobe/ffmpeg.
+ * Prefers `com.apple.quicktime.creationdate` (includes timezone), then `©day`,
+ * then `mvhd` creation_time.
+ */
+export function parseQuickTimeCreationDate(bytes: Uint8Array): Date | null {
+  if (bytes.byteLength < 16) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  const readType = (offset: number): string =>
+    String.fromCharCode(
+      bytes[offset],
+      bytes[offset + 1],
+      bytes[offset + 2],
+      bytes[offset + 3],
+    );
+
+  const walkBoxes = (
+    start: number,
+    end: number,
+    visitor: (type: string, dataStart: number, boxEnd: number) => void,
+  ) => {
+    let pos = start;
+    let guard = 0;
+    while (pos + 8 <= end && guard < 256) {
+      guard += 1;
+      const size32 = view.getUint32(pos, false);
+      const type = readType(pos + 4);
+      let headerSize = 8;
+      let boxSize = size32;
+      if (size32 === 1) {
+        if (pos + 16 > end) break;
+        const hi = view.getUint32(pos + 8, false);
+        const lo = view.getUint32(pos + 12, false);
+        boxSize = hi * 4294967296 + lo;
+        headerSize = 16;
+      } else if (size32 === 0) {
+        boxSize = end - pos;
+      }
+      if (boxSize < headerSize || pos + boxSize > end) break;
+      visitor(type, pos + headerSize, pos + boxSize);
+      pos += boxSize;
+    }
+  };
+
+  let qtCreationDate: Date | null = null;
+  let udtaCreationDate: Date | null = null;
+  let mvhdDate: Date | null = null;
+
+  const inspectMeta = (metaStart: number, metaEnd: number) => {
+    // QuickTime `meta` may or may not have a 4-byte version/flags fullbox header
+    const hasFullBoxHeader =
+      metaStart + 12 <= metaEnd &&
+      readType(metaStart + 4) !== "hdlr" &&
+      (readType(metaStart + 8) === "hdlr" ||
+        readType(metaStart + 8) === "keys" ||
+        readType(metaStart + 8) === "ilst");
+    const childrenStart = hasFullBoxHeader ? metaStart + 4 : metaStart;
+
+    let creationDateKeyIndex = -1;
+    let ilstRange: { start: number; end: number } | null = null;
+
+    walkBoxes(childrenStart, metaEnd, (type, dataStart, boxEnd) => {
+      if (type === "keys" && dataStart + 8 <= boxEnd) {
+        const entryCount = view.getUint32(dataStart + 4, false);
+        let keyPos = dataStart + 8;
+        for (let i = 1; i <= Math.min(entryCount, 256); i += 1) {
+          if (keyPos + 8 > boxEnd) break;
+          const keySize = view.getUint32(keyPos, false);
+          if (keySize < 8 || keyPos + keySize > boxEnd) break;
+          const keyName = new TextDecoder("utf-8", { fatal: false }).decode(
+            bytes.subarray(keyPos + 8, keyPos + keySize),
+          );
+          if (keyName === "com.apple.quicktime.creationdate") {
+            creationDateKeyIndex = i;
+          }
+          keyPos += keySize;
+        }
+      } else if (type === "ilst") {
+        ilstRange = { start: dataStart, end: boxEnd };
+      }
+    });
+
+    if (creationDateKeyIndex > 0 && ilstRange) {
+      const { start, end } = ilstRange as { start: number; end: number };
+      let itemPos = start;
+      let guard = 0;
+      while (itemPos + 8 <= end && guard < 256) {
+        guard += 1;
+        const itemSize = view.getUint32(itemPos, false);
+        const itemIndex = view.getUint32(itemPos + 4, false);
+        if (itemSize < 8 || itemPos + itemSize > end) break;
+        if (itemIndex === creationDateKeyIndex) {
+          walkBoxes(itemPos + 8, itemPos + itemSize, (t, dStart, dEnd) => {
+            if (t === "data" && dStart + 8 < dEnd) {
+              const raw = new TextDecoder("utf-8", { fatal: false }).decode(
+                bytes.subarray(dStart + 8, dEnd),
+              );
+              qtCreationDate ??= parseIsoOrQuickTimeDateString(raw);
+            }
+          });
+        }
+        itemPos += itemSize;
+      }
+    }
+  };
+
+  const inspectUdta = (udtaStart: number, udtaEnd: number) => {
+    walkBoxes(udtaStart, udtaEnd, (type, dataStart, boxEnd) => {
+      if (type === "meta") {
+        inspectMeta(dataStart, boxEnd);
+      } else if (
+        bytes[dataStart - 4] === 0xa9 &&
+        bytes[dataStart - 3] === 0x64 &&
+        bytes[dataStart - 2] === 0x61 &&
+        bytes[dataStart - 1] === 0x79
+      ) {
+        // QuickTime ©day atom: 2-byte length + 2-byte language + text
+        if (dataStart + 4 < boxEnd) {
+          const textLen = view.getUint16(dataStart, false);
+          const textStart =
+            textLen > 0 && dataStart + 4 + textLen <= boxEnd
+              ? dataStart + 4
+              : dataStart;
+          const textEnd =
+            textLen > 0 && dataStart + 4 + textLen <= boxEnd
+              ? dataStart + 4 + textLen
+              : boxEnd;
+          const raw = new TextDecoder("utf-8", { fatal: false }).decode(
+            bytes.subarray(textStart, textEnd),
+          );
+          udtaCreationDate ??= parseIsoOrQuickTimeDateString(raw);
+        }
+      }
+    });
+  };
+
+  walkBoxes(0, bytes.byteLength, (topType, topStart, topEnd) => {
+    if (topType !== "moov") return;
+    walkBoxes(topStart, topEnd, (childType, childStart, childEnd) => {
+      if (childType === "meta") {
+        inspectMeta(childStart, childEnd);
+      } else if (childType === "udta") {
+        inspectUdta(childStart, childEnd);
+      } else if (childType === "mvhd" && childStart + 12 <= childEnd) {
+        const version = bytes[childStart];
+        let creationSeconds = 0;
+        if (version === 0 && childStart + 8 <= childEnd) {
+          creationSeconds = view.getUint32(childStart + 4, false);
+        } else if (version === 1 && childStart + 12 <= childEnd) {
+          const hi = view.getUint32(childStart + 4, false);
+          const lo = view.getUint32(childStart + 8, false);
+          creationSeconds = hi * 4294967296 + lo;
+        }
+        if (creationSeconds > 0) {
+          const ms = QUICKTIME_EPOCH_OFFSET_MS + creationSeconds * 1000;
+          const maxPlausibleMs = Date.now() + 5 * 365 * 86_400_000;
+          if (ms >= MIN_PLAUSIBLE_MEDIA_MS && ms <= maxPlausibleMs) {
+            mvhdDate = new Date(ms);
+          }
+        }
+      }
+    });
+  });
+
+  return qtCreationDate ?? udtaCreationDate ?? mvhdDate;
 }
 
 export function parseFrontmatterImageValue(source: string): string | undefined {
@@ -542,6 +775,10 @@ export async function inspectLocalMomentImage(
   try {
     const meta = await sharp(diskPath).metadata();
     const exif = meta.exif ? parseExifBuffer(meta.exif) : {};
+    if (!exif.dateTimeOriginal && meta.xmp) {
+      const xmpDate = parseXmpCaptureDate(meta.xmp);
+      if (xmpDate) exif.dateTimeOriginal = xmpDate;
+    }
     const swappedOrientation =
       typeof meta.orientation === "number" && meta.orientation >= 5;
     const rawW = meta.width ?? exif.pixelWidth;
