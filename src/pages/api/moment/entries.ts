@@ -10,6 +10,7 @@ import {
 import {
   deleteMomentMediaFiles,
   deleteMomentSingleMediaFile,
+  extractEmbeddedMotionPhotoVideo,
   processAndSaveMomentPhoto,
   saveMomentLiveVideo,
 } from "../../../server/moment/media";
@@ -215,6 +216,19 @@ export const POST: APIRoute = async (context) => {
       );
       savedLiveVideoFilename = savedVideo.filename;
       videoCreationDate = savedVideo.creationDate;
+    } else {
+      const embeddedVideo = extractEmbeddedMotionPhotoVideo(buffer);
+      if (embeddedVideo) {
+        const savedVideo = saveMomentLiveVideo(
+          embeddedVideo,
+          auth.settings.mediaDir,
+          entryId,
+          "motion.mp4",
+          "video/mp4",
+        );
+        savedLiveVideoFilename = savedVideo.filename;
+        videoCreationDate = savedVideo.creationDate;
+      }
     }
 
     const exif = inspected.exif;

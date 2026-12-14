@@ -38,6 +38,7 @@ interface InspectPhotoResponse {
   hasGps: boolean;
   coordinates: string;
   altitude: string;
+  hasEmbeddedLiveVideo?: boolean;
 }
 
 const STUDIO_DIALOG_ID = "moment-studio-dialog";
@@ -295,6 +296,7 @@ export class MomentStudioController {
   private authState: AuthStatusResponse | null = null;
   private selectedFile: File | null = null;
   private selectedLiveVideo: File | null = null;
+  private hasEmbeddedLiveVideo = false;
   private previewObjectUrl: string | null = null;
   private formatOverride = "";
   private showBindFormInLoggedView = false;
@@ -306,7 +308,7 @@ export class MomentStudioController {
   private openedDirectlyForEdit = false;
   private hasPendingReload = false;
   private statusNotice = "";
-  private shortcutPanelOpen = false;
+  private shortcutPanelOpen: boolean | null = null;
   private lastShortcutRunUrl = "";
   private freshlyCreatedToken: { token: string; label: string } | null = null;
 
@@ -432,6 +434,7 @@ export class MomentStudioController {
     this.openedDirectlyForEdit = false;
     this.selectedFile = null;
     this.selectedLiveVideo = null;
+    this.hasEmbeddedLiveVideo = false;
     this.formatOverride = "";
     this.statusNotice = "";
     this.freshlyCreatedToken = null;
@@ -445,6 +448,7 @@ export class MomentStudioController {
     this.openedDirectlyForEdit = true;
     this.selectedFile = null;
     this.selectedLiveVideo = null;
+    this.hasEmbeddedLiveVideo = false;
     this.formatOverride = "";
     this.statusNotice = "";
     this.freshlyCreatedToken = null;
@@ -458,6 +462,7 @@ export class MomentStudioController {
     this.openedDirectlyForEdit = true;
     this.selectedFile = null;
     this.selectedLiveVideo = null;
+    this.hasEmbeddedLiveVideo = false;
     this.formatOverride = "";
     this.statusNotice = "";
     this.freshlyCreatedToken = null;
@@ -1121,6 +1126,26 @@ export class MomentStudioController {
     const hdrToggle = makeCheckbox("HDR", "hdr");
     togglesRow.append(featuredToggle.lbl, liveToggle.lbl, hdrToggle.lbl);
 
+    const liveHint = document.createElement("p");
+    liveHint.id = "moment-studio-live-hint";
+    liveHint.className = "moment-studio-warning";
+    liveHint.setAttribute("role", "status");
+    liveHint.setAttribute("aria-live", "polite");
+    liveHint.hidden = true;
+    const liveHintText = document.createElement("span");
+    liveHintText.textContent =
+      "提示：iOS Safari 网页选图受系统限制只传静态照片，单勾 LIVE 不会播放实况。请上方附带 .mov / .mp4，或使用下方「iOS 快捷指令」从照片 App 分享上传真·实况。";
+    const jumpShortcutBtn = document.createElement("button");
+    jumpShortcutBtn.type = "button";
+    jumpShortcutBtn.className = "moment-studio-link-btn";
+    jumpShortcutBtn.textContent = "展开快捷指令一键配置";
+    liveHint.append(
+      liveHintText,
+      document.createTextNode(" "),
+      jumpShortcutBtn,
+    );
+    liveToggle.cb.setAttribute("aria-describedby", liveHint.id);
+
     // 3. Collapsible Apple Photos EXIF Details
     const exifDetails = document.createElement("details");
     exifDetails.className = "moment-studio-details";
@@ -1178,6 +1203,7 @@ export class MomentStudioController {
       gpsBox,
       captionWrap,
       togglesRow,
+      liveHint,
       exifDetails,
       publishBtn,
     );
@@ -1188,12 +1214,25 @@ export class MomentStudioController {
         chooseLiveBtn.textContent = "Replace";
         clearLiveBtn.hidden = false;
         liveToggle.cb.checked = true;
+        liveHint.hidden = true;
+      } else if (this.hasEmbeddedLiveVideo) {
+        livePickerLabel.textContent =
+          "Live Video: 已检测到照片内嵌实况视频（发布后自动可播）";
+        chooseLiveBtn.textContent = "Replace";
+        clearLiveBtn.hidden = true;
+        liveToggle.cb.checked = true;
+        liveHint.hidden = true;
       } else {
         livePickerLabel.textContent = "Live Video: none (optional .mov / .mp4)";
         chooseLiveBtn.textContent = "+ Attach .mov / .mp4";
         clearLiveBtn.hidden = true;
+        liveHint.hidden = !liveToggle.cb.checked;
       }
     };
+
+    liveToggle.cb.addEventListener("change", () => {
+      syncLiveVideoUi();
+    });
 
     const runInspect = async (
       photoFile: File | null,
@@ -1235,6 +1274,8 @@ export class MomentStudioController {
         }
 
         if (photoFile) {
+          this.hasEmbeddedLiveVideo = Boolean(info.hasEmbeddedLiveVideo);
+          syncLiveVideoUi();
           deviceField.input.value = info.device;
           lensField.input.value = info.lens;
           isoField.input.value = info.iso;
@@ -1303,6 +1344,7 @@ export class MomentStudioController {
 
       this.revokePreviewUrl();
       missingDateWarning.hidden = true;
+      this.hasEmbeddedLiveVideo = false;
 
       let uploadPhoto: File | null = null;
       let originalFormatOverride = "";
@@ -1404,7 +1446,13 @@ export class MomentStudioController {
     container.append(form);
 
     // 4. iOS Shortcuts Live Photo Direct Upload Section
-    container.append(this.createShortcutSection(state, csrfToken));
+    const shortcutSection = this.createShortcutSection(state, csrfToken);
+    jumpShortcutBtn.addEventListener("click", () => {
+      this.shortcutPanelOpen = true;
+      shortcutSection.open = true;
+      shortcutSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+    container.append(shortcutSection);
 
     // 5. Device Management & Logout Footer
     const footer = document.createElement("footer");
@@ -1458,14 +1506,20 @@ export class MomentStudioController {
   private createShortcutSection(
     state: AuthStatusResponse,
     csrfToken: string,
-  ): HTMLElement {
+  ): HTMLDetailsElement {
     const details = document.createElement("details");
     details.className = "moment-studio-details";
-    if (
-      this.shortcutPanelOpen ||
-      this.freshlyCreatedToken ||
-      this.lastShortcutRunUrl
-    ) {
+    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const hasUsedShortcut = (state.apiTokens ?? []).some(
+      (tok) => tok.lastUsedAt > tok.createdAt,
+    );
+    const shouldAutoOpen =
+      this.shortcutPanelOpen === true ||
+      (this.shortcutPanelOpen === null &&
+        (Boolean(this.freshlyCreatedToken) ||
+          Boolean(this.lastShortcutRunUrl) ||
+          (isIos && !hasUsedShortcut)));
+    if (shouldAutoOpen) {
       details.open = true;
     }
     details.addEventListener("toggle", () => {
@@ -1485,7 +1539,7 @@ export class MomentStudioController {
     box.append(intro);
 
     const shortcutName = "Moment Upload";
-    const shortcutFileUrl = `${window.location.origin}/api/moment/moment-upload.shortcut`;
+    const shortcutFileUrl = `${window.location.origin}/api/moment/moment-upload.shortcut?v=2`;
     const importUrl = `shortcuts://import-shortcut?url=${encodeURIComponent(shortcutFileUrl)}&name=${encodeURIComponent(shortcutName)}`;
 
     const actions = document.createElement("div");
