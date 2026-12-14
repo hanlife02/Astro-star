@@ -1825,7 +1825,7 @@ export class MomentStudioController {
 
     const titleField = makeField("Title *", "title", entry.title, "text", true);
     const takenAtField = makeField(
-      "Capture Time (修改后按新时间重新排序分组)",
+      "Capture Time (修改后按新时间从上到下重排，最新在最上方)",
       "takenAt",
       toDateTimeLocalValue(entry.takenAtInput),
       "datetime-local",

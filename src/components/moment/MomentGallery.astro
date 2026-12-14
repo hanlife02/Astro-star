@@ -1,12 +1,11 @@
 ---
 import MomentCard from "./MomentCard.astro";
-import type { MomentItem, MomentMonthGroup } from "../../utils/moment";
+import type { MomentItem } from "../../utils/moment";
 
 interface Props {
   title: string;
   items: MomentItem[];
   columns?: MomentItem[][];
-  groups?: MomentMonthGroup[];
   totalCount: number;
   emptyText?: string;
   studioEnabled?: boolean;
@@ -18,7 +17,6 @@ const {
   title,
   items,
   columns,
-  groups,
   totalCount,
   emptyText = "No moments yet.",
   studioEnabled = false,
@@ -26,26 +24,19 @@ const {
   csrfToken = null,
 } = Astro.props as Props;
 
-const resolvedGroups: MomentMonthGroup[] =
-  groups && groups.length > 0
-    ? groups
-    : items.length > 0
-      ? [
-          {
-            key: "all",
-            year: "",
-            month: "",
-            label: "",
-            count: items.length,
-            items,
-            columns: columns && columns.length > 0 ? columns : [items],
-          },
-        ]
-      : [];
-
-const isSingleTotal = totalCount === 1;
-const isPairTotal = totalCount === 2 && resolvedGroups.length === 1;
-const useMultiGroupRhythm = resolvedGroups.length > 1;
+const masonryColumns =
+  columns && columns.length > 0 ? columns : items.length > 0 ? [items] : [];
+const isSingleItem = totalCount === 1;
+const isPairItems = masonryColumns.length === 2;
+const singleRatio = isSingleItem
+  ? (items[0]?.displayRatio ?? 1.3333)
+  : undefined;
+const gridStyle = [
+  `--moment-cols: ${Math.max(1, masonryColumns.length)}`,
+  singleRatio ? `--moment-single-ratio: ${singleRatio}` : "",
+]
+  .filter(Boolean)
+  .join("; ");
 ---
 
 <div
@@ -58,65 +49,25 @@ const useMultiGroupRhythm = resolvedGroups.length > 1;
 
   {
     totalCount > 0 ? (
-      <div class="moment-timeline" data-moment-timeline>
-        {resolvedGroups.map((group) => {
-          const isSingleGroup = isSingleTotal && group.count === 1;
-          const isPairGroup = isPairTotal && group.count === 2;
-          const colCount = useMultiGroupRhythm
-            ? 3
-            : Math.max(1, group.columns.length);
-          const singleRatio = isSingleGroup
-            ? (group.items[0]?.displayRatio ?? 1.3333)
-            : undefined;
-          const gridStyle = [
-            `--moment-cols: ${colCount}`,
-            singleRatio ? `--moment-single-ratio: ${singleRatio}` : "",
-          ]
-            .filter(Boolean)
-            .join("; ");
-
-          return (
-            <section
-              class="moment-month-group"
-              data-moment-group={group.key}
-              aria-label={
-                group.label ? `Moments from ${group.label}` : undefined
-              }
-            >
-              {group.label && (
-                <header class="moment-month-header">
-                  <h2 class="moment-month-label">{group.label}</h2>
-                  <span class="moment-month-rule" aria-hidden="true" />
-                  <span class="moment-month-count">{group.count}</span>
-                </header>
-              )}
-
-              <div
-                class:list={[
-                  "moment-grid",
-                  isSingleGroup && "moment-grid--single",
-                  isPairGroup && "moment-grid--pair",
-                ]}
-                style={gridStyle}
-              >
-                {group.columns.map((column, colIndex) => (
-                  <div
-                    class="moment-masonry-col"
-                    data-moment-col={String(colIndex)}
-                  >
-                    {column.map((item) => (
-                      <MomentCard
-                        item={item}
-                        eager={item.orderIndex < 3}
-                        single={isSingleGroup}
-                      />
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </section>
-          );
-        })}
+      <div
+        class:list={[
+          "moment-grid",
+          isSingleItem && "moment-grid--single",
+          isPairItems && "moment-grid--pair",
+        ]}
+        style={gridStyle}
+      >
+        {masonryColumns.map((column, colIndex) => (
+          <div class="moment-masonry-col" data-moment-col={String(colIndex)}>
+            {column.map((item) => (
+              <MomentCard
+                item={item}
+                eager={item.orderIndex < 3}
+                single={isSingleItem}
+              />
+            ))}
+          </div>
+        ))}
       </div>
     ) : (
       <div class="moment-empty-state">
