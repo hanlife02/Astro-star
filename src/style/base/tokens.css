@@ -91,6 +91,7 @@ html {
   overscroll-behavior-y: none;
   background-color: #ffffff;
   color-scheme: light;
+  color-scheme: only light;
 }
 
 :root[data-theme="dark"] {

@@ -8,11 +8,19 @@ const settle = async () => {
 
 function setup(
   t,
-  { reduced = false, supported = true, dark = false, fail = false } = {},
+  {
+    reduced = false,
+    supported = true,
+    dark = false,
+    fail = false,
+    initialMode = "light",
+    rejectOnlyLight = false,
+  } = {},
 ) {
   class Element extends EventTarget {
     dataset = {};
     style = {};
+    content = "";
     attributes = new Map();
     setAttribute(key, value) {
       this.attributes.set(key, value);
@@ -25,8 +33,23 @@ function setup(
     }
   }
   const root = new Element();
-  root.dataset = { theme: "light", themeMode: "light" };
+  let colorScheme = "";
+  root.style = {
+    backgroundColor: "",
+    get colorScheme() {
+      return colorScheme;
+    },
+    set colorScheme(value) {
+      if (rejectOnlyLight && value === "only light") return;
+      colorScheme = value;
+    },
+  };
+  root.dataset = { theme: dark ? "dark" : "light", themeMode: initialMode };
   const button = new Element();
+  const themeColorMeta = new Element();
+  themeColorMeta.content = "#ffffff";
+  const colorSchemeMeta = new Element();
+  colorSchemeMeta.content = "light dark";
   const scheme = Object.assign(new EventTarget(), { matches: dark });
   const motion = Object.assign(new EventTarget(), { matches: reduced });
   const stored = new Map();
@@ -43,7 +66,11 @@ function setup(
     documentElement: root,
     cookie: "",
     getElementById: () => button,
-    querySelector: () => null,
+    querySelector: (selector) => {
+      if (selector === 'meta[name="theme-color"]') return themeColorMeta;
+      if (selector === 'meta[name="color-scheme"]') return colorSchemeMeta;
+      return null;
+    },
   });
   const captures = [];
   const animations = [];
@@ -103,6 +130,8 @@ function setup(
   return {
     root,
     button,
+    themeColorMeta,
+    colorSchemeMeta,
     doc,
     browser,
     scheme,
@@ -189,3 +218,59 @@ for (const event of [
     assert.equal(page.root.dataset.theme, "dark");
   });
 }
+
+test("switching between system, light, and dark keeps color-scheme opted out of browser auto-dark in light mode", async (t) => {
+  const page = setup(t, {
+    dark: true,
+    initialMode: "system",
+    supported: false,
+  });
+
+  assert.equal(page.root.dataset.themeMode, "system");
+  assert.equal(page.root.dataset.theme, "dark");
+  assert.equal(page.root.style.colorScheme, "dark");
+  assert.equal(page.colorSchemeMeta.content, "dark");
+  assert.equal(page.themeColorMeta.content, "#000000");
+
+  page.click();
+  await settle();
+  assert.equal(page.root.dataset.themeMode, "light");
+  assert.equal(page.root.dataset.theme, "light");
+  assert.equal(page.root.style.colorScheme, "only light");
+  assert.equal(page.colorSchemeMeta.content, "only light");
+  assert.equal(page.themeColorMeta.content, "#ffffff");
+
+  page.click();
+  await settle();
+  assert.equal(page.root.dataset.themeMode, "dark");
+  assert.equal(page.root.dataset.theme, "dark");
+  assert.equal(page.root.style.colorScheme, "dark");
+  assert.equal(page.colorSchemeMeta.content, "dark");
+  assert.equal(page.themeColorMeta.content, "#000000");
+
+  page.click();
+  await settle();
+  assert.equal(page.root.dataset.themeMode, "system");
+  assert.equal(page.root.dataset.theme, "dark");
+  assert.equal(page.root.style.colorScheme, "dark");
+  assert.equal(page.colorSchemeMeta.content, "dark");
+
+  page.scheme.matches = false;
+  page.scheme.dispatchEvent(new Event("change"));
+  await settle();
+  assert.equal(page.root.dataset.themeMode, "system");
+  assert.equal(page.root.dataset.theme, "light");
+  assert.equal(page.root.style.colorScheme, "only light");
+  assert.equal(page.colorSchemeMeta.content, "only light");
+  assert.equal(page.themeColorMeta.content, "#ffffff");
+});
+
+test("runtime theme falls back to light colorScheme when CSSOM rejects only light", (t) => {
+  const page = setup(t, {
+    dark: true,
+    initialMode: "light",
+    rejectOnlyLight: true,
+  });
+  assert.equal(page.root.style.colorScheme, "light");
+  assert.equal(page.colorSchemeMeta.content, "only light");
+});
