@@ -1780,7 +1780,7 @@ html.moment-lightbox-open {
   border-radius: 7px;
   background: color-mix(in srgb, var(--line) 2.5%, var(--paper));
   color: var(--line);
-  color-scheme: light dark;
+  color-scheme: inherit;
   accent-color: var(--line);
   font: inherit;
   font-size: 1rem; /* >=16px prevents iOS Safari input auto-zoom */

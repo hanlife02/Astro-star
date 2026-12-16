@@ -121,6 +121,7 @@
   --waline-avatar-size: 2.05rem;
   --waline-m-avatar-size: 1.48rem;
   color-scheme: light;
+  color-scheme: only light;
   color: color-mix(in srgb, var(--line) 72%, transparent);
 }
 

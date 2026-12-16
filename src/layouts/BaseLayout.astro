@@ -170,6 +170,7 @@ const biotifFontStyles = `
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#ffffff" />
+    <meta name="color-scheme" content="light dark" />
     <script is:inline data-reload-scroll-reset>
       (function () {
         var navigation = performance.getEntriesByType("navigation")[0];
@@ -234,9 +235,13 @@ const biotifFontStyles = `
               : "system";
         var resolved =
           mode === "system" ? (prefersDark.matches ? "dark" : "light") : mode;
+        var colorScheme = resolved === "dark" ? "dark" : "only light";
         root.dataset.themeMode = mode;
         root.dataset.theme = resolved;
         root.style.colorScheme = resolved;
+        if (resolved === "light") {
+          root.style.colorScheme = colorScheme;
+        }
         root.style.backgroundColor =
           resolved === "dark" ? "#000000" : "#ffffff";
         var themeColorMeta = document.querySelector('meta[name="theme-color"]');
@@ -245,6 +250,12 @@ const biotifFontStyles = `
             "content",
             resolved === "dark" ? "#000000" : "#ffffff",
           );
+        }
+        var colorSchemeMeta = document.querySelector(
+          'meta[name="color-scheme"]',
+        );
+        if (colorSchemeMeta) {
+          colorSchemeMeta.setAttribute("content", colorScheme);
         }
         writeStorage(mode);
         writeCookie(storageKey, mode);
@@ -269,10 +280,21 @@ const biotifFontStyles = `
               liveThemeColor.getAttribute("content"),
             );
           }
+          var liveColorScheme = document.querySelector(
+            'meta[name="color-scheme"]',
+          );
+          var newColorScheme = event.newDocument.querySelector(
+            'meta[name="color-scheme"]',
+          );
+          if (liveColorScheme && newColorScheme) {
+            newColorScheme.setAttribute(
+              "content",
+              liveColorScheme.getAttribute("content"),
+            );
+          }
         });
       })();
     </script>
-    <meta name="color-scheme" content="light dark" />
     <!-- The body face is enough to start loading Biotif without blocking text. -->
     <link
       rel="preload"

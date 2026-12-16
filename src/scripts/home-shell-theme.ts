@@ -114,16 +114,25 @@ export function initHomeShellTheme() {
   const applyTheme = (mode: ThemeMode) => {
     currentMode = mode;
     const resolved = resolveMode(mode);
+    const colorScheme = resolved === "dark" ? "dark" : "only light";
 
     document.documentElement.dataset.themeMode = mode;
     document.documentElement.dataset.theme = resolved;
     document.documentElement.style.colorScheme = resolved;
+    if (resolved === "light") {
+      document.documentElement.style.colorScheme = colorScheme;
+    }
     document.documentElement.style.backgroundColor =
       resolved === "dark" ? "#000000" : "#ffffff";
 
     const themeColorMeta = document.querySelector('meta[name="theme-color"]');
     if (themeColorMeta instanceof HTMLMetaElement) {
       themeColorMeta.content = resolved === "dark" ? "#000000" : "#ffffff";
+    }
+
+    const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+    if (colorSchemeMeta instanceof HTMLMetaElement) {
+      colorSchemeMeta.content = colorScheme;
     }
 
     if (snowBackground instanceof HTMLElement) {
