@@ -178,3 +178,32 @@ test("docs workspace aligns with root toolchain and is excluded from root tsconf
     'expected root tsconfig.json exclude array to include "docs"',
   );
 });
+
+test("CI dependency audit gate targets prod high+ while weekly workflow covers full moderate audit", () => {
+  const pkg = readJson("package.json");
+  const securityAuditWorkflow = readFileSync(
+    join(repositoryRoot, ".github/workflows/security-audit.yml"),
+    "utf8",
+  );
+  const dependabotConfig = readFileSync(
+    join(repositoryRoot, ".github/dependabot.yml"),
+    "utf8",
+  );
+
+  assert.match(pkg.scripts?.["audit:deps"] ?? "", /--prod\b/);
+  assert.match(pkg.scripts?.["audit:deps"] ?? "", /--audit-level high\b/);
+  assert.match(
+    pkg.scripts?.["audit:deps:all"] ?? "",
+    /--audit-level moderate\b/,
+  );
+  assert.doesNotMatch(pkg.scripts?.["audit:deps:all"] ?? "", /--prod\b/);
+
+  assert.match(securityAuditWorkflow, /\bschedule:/);
+  assert.match(securityAuditWorkflow, /\bpnpm run audit:deps:all\b/);
+  assert.doesNotMatch(securityAuditWorkflow, /^\s*(?:push|pull_request):/m);
+
+  assert.match(dependabotConfig, /package-ecosystem:\s*"npm"/);
+  assert.match(dependabotConfig, /directory:\s*"\/"/);
+  assert.match(dependabotConfig, /directory:\s*"\/docs"/);
+  assert.match(dependabotConfig, /package-ecosystem:\s*"github-actions"/);
+});

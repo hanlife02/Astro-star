@@ -1,7 +1,7 @@
 {
   "name": "Astro-star",
   "type": "module",
-  "version": "1.8.7",
+  "version": "1.8.8",
   "license": "MIT",
   "packageManager": "pnpm@11.15.1",
   "scripts": {
@@ -20,7 +20,8 @@
     "generate:signature": "tsx scripts/generate-signature-asset.ts",
     "audit:assets": "tsx scripts/audit-assets.ts",
     "audit:content": "tsx scripts/audit-content.ts",
-    "audit:deps": "pnpm audit --registry=https://registry.npmjs.org --audit-level moderate --ignore-registry-errors",
+    "audit:deps": "pnpm audit --registry=https://registry.npmjs.org --prod --audit-level high --ignore-registry-errors",
+    "audit:deps:all": "pnpm audit --registry=https://registry.npmjs.org --audit-level moderate --ignore-registry-errors",
     "test:audits": "node --import tsx --test scripts/audit-scripts.test.ts",
     "test:contact-links": "node --import tsx --test scripts/contact-link.test.ts",
     "test:content-tags": "node --import tsx --test scripts/content-tags.test.ts scripts/rss-tags.test.ts scripts/algolia-tags.test.ts scripts/content-category-removal.test.mjs",
