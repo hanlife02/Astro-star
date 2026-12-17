@@ -26,8 +26,8 @@ importers:
         specifier: 7.4.7
         version: 7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)
       lucide-static:
-        specifier: ^0.562.0
-        version: 0.562.0
+        specifier: ^1.91.0
+        version: 1.91.0
       nodemailer:
         specifier: ^10.6.1
         version: 10.6.1
@@ -1785,8 +1785,8 @@ packages:
     resolution: {integrity: sha512-U4N8FgzmWxc8k1VH8Kr6lQg18U7Fjvby6wXHVRX/ZZ7IwWbRMgrRbP0Wrb5q5NVinryp4SQampHKdvtecItxUg==}
     engines: {node: 20 || >=22}
 
-  lucide-static@0.562.0:
-    resolution: {integrity: sha512-TM2vNVOEsO3+ijmno7n/VmxUo0Shr9OXC/UqZc5n4xEVyXX4E4NVvXoRPAZiSsIsdvlQ7alGOcIC/QGtR+OgUQ==}
+  lucide-static@1.91.0:
+    resolution: {integrity: sha512-yAqxh8H5ZiXzJunysLy+DlCrzblmbtZEd/B2dGhgE//LKKpv1DO7FmyOdypiDYoNQjlqao1fY781tFzZsiBIzg==}
 
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
@@ -4512,7 +4512,7 @@ snapshots:
 
   lru-cache@11.5.3: {}
 
-  lucide-static@0.562.0: {}
+  lucide-static@1.91.0: {}
 
   magic-string@0.30.21:
     dependencies:
