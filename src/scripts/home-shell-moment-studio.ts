@@ -42,6 +42,14 @@ interface InspectPhotoResponse {
 }
 
 const STUDIO_DIALOG_ID = "moment-studio-dialog";
+const MOMENT_SHORTCUT_NAME = "Moment Upload";
+// Official iCloud share link for the generic, secret-free Apple-signed
+// `Moment Upload.shortcut`. Apple's `shortcuts://import-shortcut` URL scheme
+// rejects non-iCloud hosts ("The shortcut URL provided was invalid."), whereas
+// the official iCloud Universal Link opens the native Shortcuts import sheet
+// directly in one tap on iOS/iPadOS/macOS.
+const MOMENT_SHORTCUT_ICLOUD_URL =
+  "https://www.icloud.com/shortcuts/04c556064d144840b174cb5097e393bf";
 
 function base64UrlToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
   const padded = base64Url
@@ -1538,21 +1546,21 @@ export class MomentStudioController {
       "全自动配置，无需手动搭建步骤或填 Token：先点 ① 安装官方签名快捷指令，再点 ② 自动写入本站地址与授权凭证即可。";
     box.append(intro);
 
-    const shortcutName = "Moment Upload";
+    const shortcutName = MOMENT_SHORTCUT_NAME;
     const shortcutFileUrl = `${window.location.origin}/api/moment/moment-upload.shortcut?v=2`;
-    const importUrl = `shortcuts://import-shortcut?url=${encodeURIComponent(shortcutFileUrl)}&name=${encodeURIComponent(shortcutName)}`;
 
     const actions = document.createElement("div");
     actions.className = "moment-studio-shortcut-actions";
 
-    const installBtn = document.createElement("button");
-    installBtn.type = "button";
-    installBtn.className =
+    const installLink = document.createElement("a");
+    installLink.href = MOMENT_SHORTCUT_ICLOUD_URL;
+    installLink.target = "_blank";
+    installLink.rel = "noopener noreferrer";
+    installLink.className =
       "moment-studio-primary-btn moment-studio-shortcut-btn";
-    installBtn.textContent = "① 一键跳转安装快捷指令";
-    installBtn.addEventListener("click", () => {
+    installLink.textContent = "① 一键跳转安装快捷指令";
+    installLink.addEventListener("click", () => {
       this.shortcutPanelOpen = true;
-      window.location.href = importUrl;
     });
 
     const autoConfigBtn = document.createElement("button");
@@ -1607,7 +1615,7 @@ export class MomentStudioController {
       }
     });
 
-    actions.append(installBtn, autoConfigBtn);
+    actions.append(installLink, autoConfigBtn);
     box.append(actions);
 
     const fallbackRow = document.createElement("div");

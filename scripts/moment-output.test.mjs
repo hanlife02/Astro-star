@@ -388,4 +388,24 @@ test("moment page integration preserves lazy module loading, sitemap registratio
     "utf8",
   );
   assert.match(configApplySource, /"src\/content\/moment\/template"/);
+
+  const momentStudioSource = readFileSync(
+    join(process.cwd(), "src", "scripts", "home-shell-moment-studio.ts"),
+    "utf8",
+  );
+  assert.match(
+    momentStudioSource,
+    /MOMENT_SHORTCUT_ICLOUD_URL\s*=\s*"https:\/\/www\.icloud\.com\/shortcuts\/[0-9a-f]{32}"/,
+    "one-click shortcut install must use an official iCloud share link",
+  );
+  assert.doesNotMatch(
+    momentStudioSource,
+    /shortcuts:\/\/import-shortcut\?url=\$\{encodeURIComponent\(shortcutFileUrl\)\}/,
+    "must not pass non-iCloud self-hosted URL to shortcuts://import-shortcut",
+  );
+  assert.match(
+    momentStudioSource,
+    /\/api\/moment\/moment-upload\.shortcut/,
+    "must keep self-hosted .shortcut direct download fallback",
+  );
 });

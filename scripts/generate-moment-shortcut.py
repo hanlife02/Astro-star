@@ -5,6 +5,11 @@ signed binary into `src/server/moment/shortcut-binary.ts` so the Astro Node
 server can serve it directly with `Content-Type: application/x-shortcuts`.
 
 Requires macOS `/usr/bin/shortcuts sign --mode anyone`.
+
+After updating the shortcut actions, also import the signed `.shortcut` into the
+macOS/iOS Shortcuts app, copy a fresh iCloud share link, and update
+`MOMENT_SHORTCUT_ICLOUD_URL` in `src/scripts/home-shell-moment-studio.ts` so the
+one-click iOS install button points to the latest version.
 """
 
 from __future__ import annotations
@@ -468,6 +473,11 @@ export function getMomentShortcutBytes(): Uint8Array {{
     out_ts.write_text(ts_source, encoding="utf-8")
     print(
         f"Signed {SHORTCUT_FILENAME} ({len(signed_bytes)} bytes) -> {out_ts.relative_to(repo_root)}"
+    )
+    print(
+        "Reminder: if shortcut actions changed, import the signed file in Shortcuts, "
+        "copy a new iCloud share link, and update MOMENT_SHORTCUT_ICLOUD_URL in "
+        "src/scripts/home-shell-moment-studio.ts."
     )
 
 
