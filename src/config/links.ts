@@ -224,6 +224,12 @@ export const friendLinks = [
     href: "https://ragnote.top/",
     avatarSrc: "https://ragnote.top/Avatar.png",
   },
+  {
+    name: "Debert",
+    description: "Great oaks from little acorns grow.",
+    href: "https://debertjamie.com",
+    avatarSrc: "https://debertjamie.com/avatar.png",
+  },
 ] satisfies readonly FriendLinkItem[];
 
 export const lostLinks = [
