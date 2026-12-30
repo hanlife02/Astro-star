@@ -84,8 +84,8 @@ importers:
         specifier: ^11.0.0
         version: 11.0.0
       tar:
-        specifier: ^8.0.2
-        version: 8.1.7
+        specifier: ^8.2.2
+        version: 8.2.2
       tsx:
         specifier: ^4.22.4
         version: 4.22.4
@@ -2348,8 +2348,8 @@ packages:
     engines: {node: '>=16'}
     hasBin: true
 
-  tar@8.1.7:
-    resolution: {integrity: sha512-3UV/00hTZUoslA2syKZQlFlQwxNwy40Qcy3YCKBV3dOCkhbseSsF3GtTRXoFAoJXFtfm7QrBM0nkfj0CQED+AQ==}
+  tar@8.2.2:
+    resolution: {integrity: sha512-SD0n5qq4mQyn/g6I2TpxzUPzMiCquZOH2E6dRmJ/E9PfV6XFz9Al2lKnGjFIBEVG69k8xnkBCmw+RmD1y7M90w==}
     engines: {node: '>=22'}
 
   tiny-inflate@1.0.3:
@@ -5555,7 +5555,7 @@ snapshots:
       picocolors: 1.1.1
       sax: 1.6.1
 
-  tar@8.1.7: {}
+  tar@8.2.2: {}
 
   tiny-inflate@1.0.3: {}
 
