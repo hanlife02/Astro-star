@@ -19,6 +19,7 @@ export function initHomeShellContentToc() {
 
   const controller = new AbortController();
   let observer: IntersectionObserver | null = null;
+  let resizeObserver: ResizeObserver | undefined;
   let progressFrame = 0;
   browserWindow.__homeShellContentTocCleanup = () => {
     if (progressFrame > 0) {
@@ -26,6 +27,7 @@ export function initHomeShellContentToc() {
     }
 
     observer?.disconnect();
+    resizeObserver?.disconnect();
     controller.abort();
   };
 
@@ -126,17 +128,45 @@ export function initHomeShellContentToc() {
   const clampProgressPosition = (value: number, max: number) =>
     Math.min(Math.max(0, value), max);
 
-  const getViewportHeadingIndices = () => {
-    return headingEntries.reduce<number[]>((indices, entry, index) => {
-      const rect = entry.heading.getBoundingClientRect();
-      const isInViewport = rect.bottom >= 0 && rect.top <= window.innerHeight;
+  let headingOffsets: Array<{ top: number; bottom: number }> | null = null;
+  let cachedViewportHeight = window.innerHeight;
+  let lastRangeFirst: HeadingEntry | undefined;
+  let lastRangeLast: HeadingEntry | undefined;
+  let lastTocScrollTop = Number.NaN;
 
-      if (isInViewport) {
+  const invalidateLayoutCache = () => {
+    headingOffsets = null;
+    lastRangeFirst = undefined;
+    lastRangeLast = undefined;
+    lastTocScrollTop = Number.NaN;
+  };
+
+  const refreshHeadingOffsets = () => {
+    const scrollY = window.scrollY;
+    cachedViewportHeight = window.innerHeight;
+    headingOffsets = headingEntries.map((entry) => {
+      const rect = entry.heading.getBoundingClientRect();
+      return {
+        top: scrollY + rect.top,
+        bottom: scrollY + rect.bottom,
+      };
+    });
+  };
+
+  const getViewportHeadingIndices = () => {
+    if (!headingOffsets) {
+      refreshHeadingOffsets();
+    }
+    const scrollY = window.scrollY;
+    const viewportBottom = scrollY + cachedViewportHeight;
+    const indices: number[] = [];
+    for (let index = 0; index < headingOffsets!.length; index += 1) {
+      const bounds = headingOffsets![index];
+      if (bounds.bottom >= scrollY && bounds.top <= viewportBottom) {
         indices.push(index);
       }
-
-      return indices;
-    }, []);
+    }
+    return indices;
   };
 
   const getProgressIndices = () => {
@@ -147,6 +177,13 @@ export function initHomeShellContentToc() {
     return [activeIndex >= 0 ? activeIndex : 0];
   };
 
+  let lastProgressTop = "";
+  let lastProgressHeight = "";
+  let lastProgressOpacity = "";
+  let lastHighlightTop = "";
+  let lastHighlightHeight = "";
+  let lastHighlightOpacity = "";
+
   const syncTocProgress = () => {
     if (!hasTocProgress) return;
 
@@ -155,12 +192,30 @@ export function initHomeShellContentToc() {
     const lastEntry = headingEntries[indices[indices.length - 1]];
 
     if (!firstEntry || !lastEntry) {
-      tocProgress.style.setProperty("--content-toc-progress-opacity", "0");
-      if (tocHighlight instanceof HTMLElement) {
+      lastRangeFirst = undefined;
+      lastRangeLast = undefined;
+      if (lastProgressOpacity !== "0") {
+        lastProgressOpacity = "0";
+        tocProgress.style.setProperty("--content-toc-progress-opacity", "0");
+      }
+      if (tocHighlight instanceof HTMLElement && lastHighlightOpacity !== "0") {
+        lastHighlightOpacity = "0";
         tocHighlight.style.setProperty("--content-toc-highlight-opacity", "0");
       }
       return;
     }
+
+    const currentTocScrollTop = tocList.scrollTop;
+    if (
+      firstEntry === lastRangeFirst &&
+      lastEntry === lastRangeLast &&
+      currentTocScrollTop === lastTocScrollTop
+    ) {
+      return;
+    }
+    lastRangeFirst = firstEntry;
+    lastRangeLast = lastEntry;
+    lastTocScrollTop = currentTocScrollTop;
 
     const listRect = tocList.getBoundingClientRect();
     const firstRect = firstEntry.item.getBoundingClientRect();
@@ -177,25 +232,50 @@ export function initHomeShellContentToc() {
         ? Math.max(8, bottom - top)
         : Math.min(fallbackHeight, Math.max(0, listHeight - top));
 
-    tocProgress.style.setProperty("--content-toc-progress-top", `${top}px`);
-    tocProgress.style.setProperty(
-      "--content-toc-progress-height",
-      `${Math.max(0, height)}px`,
-    );
-    tocProgress.style.setProperty("--content-toc-progress-opacity", "1");
+    const nextProgressTop = `${top}px`;
+    const nextProgressHeight = `${Math.max(0, height)}px`;
+    if (nextProgressTop !== lastProgressTop) {
+      lastProgressTop = nextProgressTop;
+      tocProgress.style.setProperty(
+        "--content-toc-progress-top",
+        nextProgressTop,
+      );
+    }
+    if (nextProgressHeight !== lastProgressHeight) {
+      lastProgressHeight = nextProgressHeight;
+      tocProgress.style.setProperty(
+        "--content-toc-progress-height",
+        nextProgressHeight,
+      );
+    }
+    if (lastProgressOpacity !== "1") {
+      lastProgressOpacity = "1";
+      tocProgress.style.setProperty("--content-toc-progress-opacity", "1");
+    }
 
     if (tocHighlight instanceof HTMLElement) {
       const highlightTop = clampProgressPosition(rawTop - 6, maxTop);
       const highlightBottom = clampProgressPosition(rawBottom + 6, listHeight);
-      tocHighlight.style.setProperty(
-        "--content-toc-highlight-top",
-        `${highlightTop}px`,
-      );
-      tocHighlight.style.setProperty(
-        "--content-toc-highlight-height",
-        `${Math.max(0, highlightBottom - highlightTop)}px`,
-      );
-      tocHighlight.style.setProperty("--content-toc-highlight-opacity", "1");
+      const nextHighlightTop = `${highlightTop}px`;
+      const nextHighlightHeight = `${Math.max(0, highlightBottom - highlightTop)}px`;
+      if (nextHighlightTop !== lastHighlightTop) {
+        lastHighlightTop = nextHighlightTop;
+        tocHighlight.style.setProperty(
+          "--content-toc-highlight-top",
+          nextHighlightTop,
+        );
+      }
+      if (nextHighlightHeight !== lastHighlightHeight) {
+        lastHighlightHeight = nextHighlightHeight;
+        tocHighlight.style.setProperty(
+          "--content-toc-highlight-height",
+          nextHighlightHeight,
+        );
+      }
+      if (lastHighlightOpacity !== "1") {
+        lastHighlightOpacity = "1";
+        tocHighlight.style.setProperty("--content-toc-highlight-opacity", "1");
+      }
     }
   };
 
@@ -326,20 +406,49 @@ export function initHomeShellContentToc() {
     );
   });
 
+  if (typeof ResizeObserver === "function") {
+    resizeObserver = new ResizeObserver(() => {
+      invalidateLayoutCache();
+      requestSyncTocProgress();
+    });
+    resizeObserver.observe(contentPage);
+    resizeObserver.observe(tocList);
+  }
+
+  contentPage.addEventListener(
+    "toggle",
+    () => {
+      invalidateLayoutCache();
+      requestSyncTocProgress();
+    },
+    { capture: true, signal: controller.signal },
+  );
+
   window.addEventListener(
     "resize",
     () => {
-      if (!activeEntry) return;
-      centerActiveLink(activeEntry);
+      invalidateLayoutCache();
+      if (activeEntry) centerActiveLink(activeEntry);
       requestSyncTocProgress();
     },
-    { signal: controller.signal },
+    { passive: true, signal: controller.signal },
   );
 
   window.addEventListener("scroll", requestSyncTocProgress, {
     passive: true,
     signal: controller.signal,
   });
+
+  if ("onscrollend" in window) {
+    window.addEventListener(
+      "scrollend",
+      () => {
+        invalidateLayoutCache();
+        requestSyncTocProgress();
+      },
+      { passive: true, signal: controller.signal },
+    );
+  }
 
   tocList.addEventListener("scroll", requestSyncTocProgress, {
     passive: true,
@@ -369,6 +478,7 @@ export function initHomeShellContentToc() {
   window.addEventListener(
     "load",
     () => {
+      invalidateLayoutCache();
       processObservedEntries(tocObserver.takeRecords());
       syncActiveEntryFromVisibility();
       requestSyncTocProgress();
