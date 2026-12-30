@@ -15,7 +15,7 @@ importers:
     dependencies:
       '@astrojs/node':
         specifier: ^11.1.12
-        version: 11.1.13(astro@7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0))
+        version: 11.1.13(astro@7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0))
       '@astrojs/rss':
         specifier: ^4.0.19
         version: 4.0.19
@@ -24,7 +24,7 @@ importers:
         version: 2.1.3
       astro:
         specifier: 7.4.7
-        version: 7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)
+        version: 7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)
       lucide-static:
         specifier: ^0.562.0
         version: 0.562.0
@@ -33,7 +33,7 @@ importers:
         version: 10.6.1
       sharp:
         specifier: ^0.35.5
-        version: 0.35.5(@types/node@22.20.8)
+        version: 0.35.5(@types/node@26.6.12)
     devDependencies:
       '@astrojs/check':
         specifier: ^0.9.12
@@ -43,13 +43,13 @@ importers:
         version: 7.3.4
       '@astrojs/mdx':
         specifier: ^7.0.8
-        version: 7.0.8(@astrojs/markdown-satteri@0.3.8)(astro@7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0))
+        version: 7.0.8(@astrojs/markdown-satteri@0.3.8)(astro@7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0))
       '@astrojs/sitemap':
         specifier: ^3.7.4
         version: 3.7.4
       '@types/node':
-        specifier: ^22.0.0
-        version: 22.20.8
+        specifier: ^26.6.12
+        version: 26.6.12
       '@waline/api':
         specifier: ^1.1.2
         version: 1.1.2
@@ -1099,11 +1099,11 @@ packages:
   '@types/nlcst@2.0.3':
     resolution: {integrity: sha512-vSYNSDe6Ix3q+6Z7ri9lyWqgGhJTmzRjZRqyq15N0Z/1/UnVsno9G/N40NBijoYx2seFDIl0+B2mgAb9mezUCA==}
 
-  '@types/node@22.20.8':
-    resolution: {integrity: sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA==}
-
   '@types/node@24.13.2':
     resolution: {integrity: sha512-fRa09kZTgu8o71KFcDjUFuc7F+dEbZYZmkI0mg5YBTRs0yMKjYHsq/c0urDKeDb+D5qVgXOdFcuu+DZPKOITwA==}
+
+  '@types/node@26.6.12':
+    resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
 
   '@types/sax@1.2.7':
     resolution: {integrity: sha512-rO73L89PJxeYM3s3pPPjiPgVVcymqU490g0YO5n5By0k2Erzj6tay/4lr1CHAAU4JyOWd1rpQ8bCf6cZfHU96A==}
@@ -2408,11 +2408,11 @@ packages:
   uncrypto@0.1.3:
     resolution: {integrity: sha512-Ql87qFHB3s/De2ClA9e0gsnS6zXG27SkTiSJwjCc9MebbfapQfuPzumMIUMi38ezPZVNFcHI9sUIepeQfw8J8Q==}
 
-  undici-types@6.21.0:
-    resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
-
   undici-types@7.18.2:
     resolution: {integrity: sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w==}
+
+  undici-types@8.9.0:
+    resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
   undici@8.12.3:
     resolution: {integrity: sha512-+fdndUTwBP86cVjihTp21hZHo7d6oj1c/47XPA3lL8mM0XHs+C4EkcjmgRsFnFk2f/UONGDy9ItBItmXsLOQHw==}
@@ -2956,13 +2956,13 @@ snapshots:
       github-slugger: 2.0.0
       satteri: 0.11.7
 
-  '@astrojs/mdx@7.0.8(@astrojs/markdown-satteri@0.3.8)(astro@7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0))':
+  '@astrojs/mdx@7.0.8(@astrojs/markdown-satteri@0.3.8)(astro@7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0))':
     dependencies:
       '@astrojs/internal-helpers': 0.10.4
       '@astrojs/markdown-remark': 7.2.4
       '@mdx-js/mdx': 3.1.1
       acorn: 8.17.0
-      astro: 7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)
+      astro: 7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)
       es-module-lexer: 2.1.0
       estree-util-visit: 2.0.0
       hast-util-to-html: 9.0.5
@@ -2978,10 +2978,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@astrojs/node@11.1.13(astro@7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0))':
+  '@astrojs/node@11.1.13(astro@7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0))':
     dependencies:
       '@astrojs/internal-helpers': 0.13.2
-      astro: 7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)
+      astro: 7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)
       send: 1.2.1
       server-destroy: 1.0.1
     transitivePeerDependencies:
@@ -3653,17 +3653,17 @@ snapshots:
     dependencies:
       '@types/unist': 3.0.3
 
-  '@types/node@22.20.8':
-    dependencies:
-      undici-types: 6.21.0
-
   '@types/node@24.13.2':
     dependencies:
       undici-types: 7.18.2
 
+  '@types/node@26.6.12':
+    dependencies:
+      undici-types: 8.9.0
+
   '@types/sax@1.2.7':
     dependencies:
-      '@types/node': 24.13.2
+      '@types/node': 26.6.12
 
   '@types/unist@2.0.11': {}
 
@@ -3857,7 +3857,7 @@ snapshots:
 
   astring@1.9.0: {}
 
-  astro@7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0):
+  astro@7.4.7(@astrojs/markdown-remark@7.3.4)(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0):
     dependencies:
       '@astrojs/compiler-rs': 0.5.2
       '@astrojs/internal-helpers': 0.13.1
@@ -3906,14 +3906,14 @@ snapshots:
       unifont: 1.0.3
       unstorage: 1.17.6
       verkit: 0.5.0
-      vite: 8.3.5(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)
-      vitefu: 1.1.3(vite@8.3.5(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0))
+      vite: 8.3.5(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)
+      vitefu: 1.1.3(vite@8.3.5(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0))
       xxhash-wasm: 1.1.0
       yargs-parser: 22.0.0
       zod: 4.6.7
     optionalDependencies:
       '@astrojs/markdown-remark': 7.3.4
-      sharp: 0.35.5(@types/node@22.20.8)
+      sharp: 0.35.5(@types/node@26.6.12)
     transitivePeerDependencies:
       - '@azure/app-configuration'
       - '@azure/cosmos'
@@ -5431,7 +5431,7 @@ snapshots:
 
   setprototypeof@1.2.0: {}
 
-  sharp@0.35.5(@types/node@22.20.8):
+  sharp@0.35.5(@types/node@26.6.12):
     dependencies:
       '@img/colour': 1.1.0
       detect-libc: 2.1.2
@@ -5462,7 +5462,7 @@ snapshots:
       '@img/sharp-win32-arm64': 0.35.5
       '@img/sharp-win32-ia32': 0.35.5
       '@img/sharp-win32-x64': 0.35.5
-      '@types/node': 22.20.8
+      '@types/node': 26.6.12
 
   shiki@4.5.0:
     dependencies:
@@ -5598,9 +5598,9 @@ snapshots:
 
   uncrypto@0.1.3: {}
 
-  undici-types@6.21.0: {}
-
   undici-types@7.18.2: {}
+
+  undici-types@8.9.0: {}
 
   undici@8.12.3: {}
 
@@ -5695,7 +5695,7 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.3
 
-  vite@8.3.5(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0):
+  vite@8.3.5(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -5703,15 +5703,15 @@ snapshots:
       rolldown: 1.2.15
       tinyglobby: 0.2.17
     optionalDependencies:
-      '@types/node': 22.20.8
+      '@types/node': 26.6.12
       esbuild: 0.28.1
       fsevents: 2.3.3
       tsx: 4.22.4
       yaml: 2.9.0
 
-  vitefu@1.1.3(vite@8.3.5(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)):
+  vitefu@1.1.3(vite@8.3.5(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)):
     optionalDependencies:
-      vite: 8.3.5(@types/node@22.20.8)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)
+      vite: 8.3.5(@types/node@26.6.12)(esbuild@0.28.1)(tsx@4.22.4)(yaml@2.9.0)
 
   volar-service-css@0.0.71(@volar/language-service@2.4.28):
     dependencies:
