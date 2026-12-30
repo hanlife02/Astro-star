@@ -370,6 +370,208 @@ test("the document-end fallback preserves heading and row order instead of revea
   assert.equal(page.timeline.properties.get("--scroll-reveal-delay"), "0.12s");
 });
 
+test("fast scroll shows already-passed upper blocks directly while keeping viewport blocks staggered", (t) => {
+  const page = setup(t);
+  page.browser.__homeShellScrollRevealCleanup();
+  const extra = Array.from({ length: 20 }, (_, index) => {
+    const row = new page.first.constructor(900 + index * 100);
+    row.parentElement = { closest: () => null };
+    return row;
+  });
+  page.blocks.splice(1, 0, ...extra);
+  initHomeShellScrollReveal();
+
+  page.advance(80);
+  // Scroll rapidly past page.first and extra[0..17]; extra[18], extra[19], later, timeline are now in view.
+  page.first.top = -1900;
+  extra.slice(0, 18).forEach((row, index) => {
+    row.top = -1800 + index * 90;
+  });
+  extra[18].top = 120;
+  extra[19].top = 240;
+  page.later.top = 360;
+  page.timeline.top = 520;
+
+  page.enter(extra[18], extra[19], page.later, page.timeline);
+
+  assert.equal(page.first.dataset.scrollReveal, "visible");
+  assert.equal(page.first.properties.has("--scroll-reveal-delay"), false);
+  extra.slice(0, 18).forEach((row) => {
+    assert.equal(row.dataset.scrollReveal, "visible");
+    assert.equal(row.properties.has("--scroll-reveal-delay"), false);
+  });
+  assert.deepEqual(
+    [extra[18], extra[19], page.later, page.timeline].map((block) => [
+      block.dataset.scrollReveal,
+      block.properties.get("--scroll-reveal-delay"),
+    ]),
+    [
+      ["entered", "0s"],
+      ["entered", "0.06s"],
+      ["entered", "0.12s"],
+      ["entered", "0.18s"],
+    ],
+  );
+});
+
+test("continuous fast scrolling settles scrolled-past entered blocks and rebases waiting viewport blocks", (t) => {
+  const page = setup(t, { tops: [0, 120, 240] });
+  page.browser.__homeShellScrollRevealCleanup();
+  const rows = Array.from({ length: 6 }, (_, index) => {
+    const row = new page.first.constructor(360 + index * 80);
+    row.parentElement = { closest: () => null };
+    return row;
+  });
+  const below = new page.first.constructor(1100);
+  below.parentElement = { closest: () => null };
+  page.blocks.push(...rows, below);
+  initHomeShellScrollReveal();
+
+  // At t=50ms, user scrolls past first, later, timeline, rows[0..2]; rows[3..5] remain on screen and below enters.
+  page.advance(50);
+  [page.first, page.later, page.timeline, rows[0], rows[1], rows[2]].forEach(
+    (block, index) => {
+      block.top = -500 + index * 70;
+    },
+  );
+  rows[3].top = 40;
+  rows[4].top = 120;
+  rows[5].top = 200;
+  below.top = 340;
+
+  page.enter(below);
+
+  [page.first, page.later, page.timeline, rows[0], rows[1], rows[2]].forEach(
+    (block) => {
+      assert.equal(block.dataset.scrollReveal, "visible");
+      assert.equal(block.properties.has("--scroll-reveal-delay"), false);
+    },
+  );
+  // rows[3] was created at t=0 and now starts immediately at t=50ms (0.05s from creation = 0ms wait).
+  assert.equal(rows[3].dataset.scrollReveal, "entered");
+  assert.equal(rows[3].properties.get("--scroll-reveal-delay"), "0.05s");
+  assert.equal(rows[4].properties.get("--scroll-reveal-delay"), "0.11s");
+  assert.equal(rows[5].properties.get("--scroll-reveal-delay"), "0.17s");
+  // below was created at t=50ms and starts at t=230ms (0.18s from now).
+  assert.equal(below.dataset.scrollReveal, "entered");
+  assert.equal(below.properties.get("--scroll-reveal-delay"), "0.18s");
+});
+
+test("scroll frame catches blocks that jump into the top observer inset without reaching document end", (t) => {
+  const page = setup(t);
+  page.advance(40);
+  page.first.top = -400;
+  page.later.top = -120;
+  // Lands inside top 12% inset (0 < bottom <= 96 for innerHeight=800), well above document end.
+  page.timeline.top = 20;
+  page.browser.scrollY = 600;
+  page.browser.dispatchEvent(new Event("scroll"));
+  page.frames.forEach((callback) => callback());
+
+  assert.equal(page.first.dataset.scrollReveal, "visible");
+  assert.equal(page.later.dataset.scrollReveal, "visible");
+  assert.equal(page.timeline.dataset.scrollReveal, "entered");
+  assert.equal(page.timeline.properties.get("--scroll-reveal-delay"), "0s");
+});
+
+test("dense viewports cap total stagger span so bottom-of-window items do not lag behind", (t) => {
+  const page = setup(t, { tops: [-200, 20, 60] });
+  page.browser.__homeShellScrollRevealCleanup();
+  const rows = Array.from({ length: 14 }, (_, index) => {
+    const row = new page.first.constructor(100 + index * 40);
+    row.parentElement = { closest: () => null };
+    return row;
+  });
+  page.blocks.push(...rows);
+  initHomeShellScrollReveal();
+
+  const visibleBlocks = [page.later, page.timeline, ...rows];
+  const delays = visibleBlocks.map((block) =>
+    Number.parseFloat(block.properties.get("--scroll-reveal-delay")),
+  );
+  assert.equal(delays[0], 0);
+  assert.ok(delays.at(-1) <= 0.36);
+  for (let i = 1; i < delays.length; i += 1) {
+    assert.ok(delays[i] > delays[i - 1]);
+  }
+});
+
+test("gentle scroll frames avoid scanning below-fold pending geometry, and fast jumps break early below the viewport", (t) => {
+  const page = setup(t);
+  page.browser.__homeShellScrollRevealCleanup();
+  const extra = Array.from({ length: 40 }, (_, index) => {
+    const row = new page.first.constructor(900 + index * 100);
+    row.parentElement = { closest: () => null };
+    return row;
+  });
+  page.blocks.splice(1, 0, ...extra);
+  initHomeShellScrollReveal();
+
+  let rectReads = 0;
+  extra.forEach((row) => {
+    const orig = row.getBoundingClientRect.bind(row);
+    row.getBoundingClientRect = () => {
+      rectReads += 1;
+      return orig();
+    };
+  });
+
+  // Small scroll step (40px < 25% of 800px) does not scan pending geometry on-frame.
+  page.browser.scrollY = 40;
+  page.browser.dispatchEvent(new Event("scroll"));
+  page.frames.forEach((callback) => callback());
+  assert.equal(rectReads, 0);
+
+  // Fast jump (300px) breaks immediately on the first below-viewport block instead of scanning all 40.
+  page.browser.scrollY = 300;
+  page.browser.dispatchEvent(new Event("scroll"));
+  page.frames.forEach((callback) => callback());
+  assert.equal(rectReads, 1);
+});
+
+test("small sub-step gaps do not rewrite waiting viewport animation delays", (t) => {
+  const page = setup(t, { tops: [0, 120, 240] });
+  let writes = 0;
+  const origSet = page.later.style.setProperty;
+  page.later.style.setProperty = (key, value) => {
+    writes += 1;
+    return origSet(key, value);
+  };
+
+  // At t=40ms, page.first exits top while page.later starts in 20ms (< 60ms threshold).
+  page.advance(40);
+  page.first.top = -100;
+  page.browser.scrollY = 300;
+  page.browser.dispatchEvent(new Event("scroll"));
+  page.frames.forEach((callback) => callback());
+
+  assert.equal(page.first.dataset.scrollReveal, "visible");
+  assert.equal(writes, 0);
+  assert.equal(page.later.properties.get("--scroll-reveal-delay"), "0.06s");
+});
+
+test("native scrollend triggers catch-up without per-frame debounce timers when supported", (t) => {
+  const page = setup(t);
+  page.browser.__homeShellScrollRevealCleanup();
+  page.browser.onscrollend = null;
+  initHomeShellScrollReveal();
+
+  page.advance(40);
+  page.first.top = -400;
+  page.later.top = -120;
+  page.timeline.top = 20;
+  page.browser.scrollY = 40;
+  page.browser.dispatchEvent(new Event("scroll"));
+  page.frames.forEach((callback) => callback());
+  assert.equal(page.timeline.dataset.scrollReveal, "pending");
+
+  page.browser.dispatchEvent(new Event("scrollend"));
+  assert.equal(page.first.dataset.scrollReveal, "visible");
+  assert.equal(page.later.dataset.scrollReveal, "visible");
+  assert.equal(page.timeline.dataset.scrollReveal, "entered");
+  assert.equal(page.timeline.properties.get("--scroll-reveal-delay"), "0s");
+});
+
 test("global reveal integrates with Astro lifecycle, CSS-only fallback and print support", async () => {
   const shell = await readFile(
     new URL("../src/components/layout/HomeShellScripts.astro", import.meta.url),

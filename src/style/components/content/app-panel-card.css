@@ -70,7 +70,7 @@ html[data-js="true"] .friend-links-grid[data-friend-links-state="ready"] {
     inset 0 1px 0 rgba(255, 255, 255, 0.22);
   min-height: 4.45rem;
   content-visibility: auto;
-  contain-intrinsic-size: 4.45rem;
+  contain-intrinsic-size: auto 4.45rem;
   overflow: hidden;
   transition:
     box-shadow 0.22s ease,

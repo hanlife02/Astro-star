@@ -23,7 +23,10 @@ const REVEAL_SELECTOR = [
   ":is(.content-page-body, .article-reading-paper) > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, pre, figure, table, details, .content-code-block, .content-repo-card)",
 ].join(", ");
 
-function sortRevealElements(raw: HTMLElement[]): HTMLElement[] {
+function sortRevealElements(raw: HTMLElement[]): {
+  elements: HTMLElement[];
+  reordered: boolean;
+} {
   const orderedIndices: number[] = [];
   const orderedCards: Array<{ el: HTMLElement; order: number; idx: number }> =
     [];
@@ -39,14 +42,39 @@ function sortRevealElements(raw: HTMLElement[]): HTMLElement[] {
     }
   });
 
-  if (orderedCards.length <= 1) return raw;
+  if (orderedCards.length <= 1) return { elements: raw, reordered: false };
 
   orderedCards.sort((a, b) => a.order - b.order || a.idx - b.idx);
   const copy = [...raw];
   orderedIndices.forEach((slotIdx, i) => {
     copy[slotIdx] = orderedCards[i].el;
   });
-  return copy;
+  return { elements: copy, reordered: true };
+}
+
+const STAGGER_STEP_MS = 60;
+const MAX_VIEWPORT_STAGGER_MS = 360;
+const DEFAULT_REVEAL_DURATION_MS = 500;
+const TITLE_REVEAL_DURATION_MS = 600;
+const TIMELINE_REVEAL_DURATION_MS = 1600;
+const OBSERVER_INSET_RATIO = 0.12;
+const FAST_SCROLL_CHECK_RATIO = 0.25;
+const SCROLL_SETTLE_MS = 90;
+
+type EnteredTiming = {
+  createdAt: number;
+  startAt: number;
+  endAt: number;
+};
+
+function getRevealDurationMs(element: HTMLElement): number {
+  if (element.dataset.scrollRevealKind === "timeline") {
+    return TIMELINE_REVEAL_DURATION_MS;
+  }
+  if (element.matches?.(".home-activity-title")) {
+    return TITLE_REVEAL_DURATION_MS;
+  }
+  return DEFAULT_REVEAL_DURATION_MS;
 }
 
 export function initHomeShellScrollReveal() {
@@ -59,59 +87,216 @@ export function initHomeShellScrollReveal() {
   const controller = new AbortController();
   const { signal } = controller;
   const pending = new Set<HTMLElement>();
+  const entered = new Map<HTMLElement, EnteredTiming>();
   const initialViewport: HTMLElement[] = [];
-  let nextRevealAt = 0;
   let frame = 0;
-  const elements = sortRevealElements(
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastSyncedScrollY = window.scrollY;
+  let cachedScrollHeight = document.documentElement.scrollHeight;
+  const { elements, reordered } = sortRevealElements(
     Array.from(document.querySelectorAll<HTMLElement>(REVEAL_SELECTOR)),
   );
 
+  const clearSettleTimer = () => {
+    if (settleTimer !== undefined) {
+      clearTimeout(settleTimer);
+      settleTimer = undefined;
+    }
+  };
+
   const observer = new IntersectionObserver(
     (entries) => {
-      revealBatch(
-        entries.flatMap((entry) =>
-          entry.isIntersecting && entry.target instanceof HTMLElement
-            ? [entry.target]
-            : [],
-        ),
-      );
+      const targets: HTMLElement[] = [];
+      const boundsByElement = new Map<HTMLElement, DOMRectReadOnly>();
+      for (const entry of entries) {
+        if (!entry.isIntersecting || !(entry.target instanceof HTMLElement)) {
+          continue;
+        }
+        targets.push(entry.target);
+        if (entry.boundingClientRect) {
+          boundsByElement.set(entry.target, entry.boundingClientRect);
+        }
+      }
+      if (targets.length > 0) {
+        revealBatch(targets, boundsByElement);
+      }
     },
     { rootMargin: "-12% 0px", threshold: 0 },
   );
 
-  function reveal(element: HTMLElement, animate = false) {
-    if (!pending.delete(element)) return;
-    observer.unobserve(element);
-    element.dataset.scrollReveal = animate ? "entered" : "visible";
+  function revealVisible(element: HTMLElement) {
+    if (pending.delete(element)) {
+      observer.unobserve(element);
+    }
+    entered.delete(element);
+    element.style.removeProperty("--scroll-reveal-delay");
+    element.dataset.scrollReveal = "visible";
   }
 
-  function revealBatch(targets: HTMLElement[]) {
+  function revealBatch(
+    targets: HTMLElement[],
+    precomputedBounds?: Map<HTMLElement, DOMRectReadOnly>,
+  ) {
+    const targetSet = new Set(targets);
     const lastTarget = elements.reduce(
       (last, element, index) =>
-        targets.includes(element) && pending.has(element) ? index : last,
+        targetSet.has(element) && pending.has(element) ? index : last,
       -1,
     );
+    const candidatePending =
+      lastTarget >= 0
+        ? elements
+            .slice(0, lastTarget + 1)
+            .filter((element) => pending.has(element))
+        : [];
+
     const now = window.performance.now();
-    // Append to the same page-wide clock, including any rows skipped by a fast
-    // scroll. A new observer callback must never overtake an earlier reveal.
-    elements
-      .slice(0, lastTarget + 1)
-      .filter((element) => pending.has(element))
-      .forEach((element) => {
-        // A feed row may have been collapsed since initialization. It must not
-        // reserve a time slot or animate through the feed's hidden state.
-        if (element.dataset.friendFeedHidden === "true") {
-          reveal(element);
-          return;
+    // Prune animations that have already finished before touching layout.
+    for (const [element, timing] of entered) {
+      if (now >= timing.endAt) {
+        entered.delete(element);
+      }
+    }
+
+    if (candidatePending.length === 0 && entered.size === 0) return;
+
+    const boundsByElement =
+      precomputedBounds ?? new Map<HTMLElement, DOMRectReadOnly>();
+    const readBounds = (element: HTMLElement) => {
+      let bounds = boundsByElement.get(element);
+      if (!bounds) {
+        bounds = element.getBoundingClientRect();
+        boundsByElement.set(element, bounds);
+      }
+      return bounds;
+    };
+
+    // Batch any needed DOM geometry reads before style or dataset writes.
+    for (const element of entered.keys()) {
+      readBounds(element);
+    }
+    for (const element of candidatePending) {
+      if (element.dataset.friendFeedHidden !== "true") {
+        readBounds(element);
+      }
+    }
+
+    let lastStartedOnScreenAt = Number.NEGATIVE_INFINITY;
+    const waitingOnScreen: Array<{
+      element: HTMLElement;
+      timing: EnteredTiming;
+    }> = [];
+    let releasedQueueSlot = false;
+
+    for (const [element, timing] of entered) {
+      if (readBounds(element).bottom <= 0) {
+        if (timing.startAt + STAGGER_STEP_MS > now) {
+          releasedQueueSlot = true;
         }
-        const startAt = Math.max(now, nextRevealAt);
-        element.style.setProperty(
-          "--scroll-reveal-delay",
-          `${(startAt - now) / 1000}s`,
-        );
-        nextRevealAt = startAt + 60;
-        reveal(element, true);
+        revealVisible(element);
+        continue;
+      }
+      if (timing.startAt <= now) {
+        lastStartedOnScreenAt = Math.max(lastStartedOnScreenAt, timing.startAt);
+      } else {
+        waitingOnScreen.push({ element, timing });
+      }
+    }
+
+    // Content already scrolled past above the viewport (or collapsed feed rows)
+    // displays directly without consuming stagger slots; blocks inside the
+    // current viewport continue the progressive reveal sequence.
+    const enteringNow: HTMLElement[] = [];
+    for (const element of candidatePending) {
+      if (
+        element.dataset.friendFeedHidden === "true" ||
+        readBounds(element).bottom <= 0
+      ) {
+        revealVisible(element);
+        continue;
+      }
+      pending.delete(element);
+      observer.unobserve(element);
+      enteringNow.push(element);
+    }
+
+    const queueLength = waitingOnScreen.length + enteringNow.length;
+    if (queueLength === 0) return;
+
+    const intervals = Math.max(0, queueLength - 1);
+    const fitsDefaultStep =
+      intervals * STAGGER_STEP_MS <= MAX_VIEWPORT_STAGGER_MS;
+    const firstStep = fitsDefaultStep
+      ? STAGGER_STEP_MS
+      : Math.round(MAX_VIEWPORT_STAGGER_MS / intervals);
+    const anchorAt = Math.max(now, lastStartedOnScreenAt + firstStep);
+    const offsetAt = (index: number) =>
+      fitsDefaultStep
+        ? index * STAGGER_STEP_MS
+        : Math.round((index * MAX_VIEWPORT_STAGGER_MS) / intervals);
+
+    // Only rewrite --scroll-reveal-delay on waiting in-viewport elements when
+    // scrolled-past blocks left a real stall gap (>= STAGGER_STEP_MS) or when
+    // compressing an oversized batch, avoiding compositor re-sync stutter.
+    const hasStallGap =
+      releasedQueueSlot &&
+      waitingOnScreen.length > 0 &&
+      waitingOnScreen[0].timing.startAt - anchorAt >= STAGGER_STEP_MS;
+    const needsCompression =
+      !fitsDefaultStep && waitingOnScreen.length > 0 && enteringNow.length > 0;
+
+    if (hasStallGap || needsCompression) {
+      waitingOnScreen.forEach(({ element, timing }, index) => {
+        const startAt = anchorAt + offsetAt(index);
+        if (startAt < timing.startAt) {
+          const duration = timing.endAt - timing.startAt;
+          timing.startAt = startAt;
+          timing.endAt = startAt + duration;
+          element.style.setProperty(
+            "--scroll-reveal-delay",
+            `${(startAt - timing.createdAt) / 1000}s`,
+          );
+        }
       });
+    }
+
+    if (enteringNow.length === 0) return;
+
+    const lastWaitingStartAt =
+      waitingOnScreen.length > 0
+        ? waitingOnScreen[waitingOnScreen.length - 1].timing.startAt
+        : Number.NEGATIVE_INFINITY;
+    const enterAnchorAt =
+      hasStallGap || needsCompression
+        ? anchorAt + offsetAt(waitingOnScreen.length)
+        : Math.max(anchorAt, lastWaitingStartAt + firstStep);
+    const enterIntervals = Math.max(0, enteringNow.length - 1);
+    const enterSpanBudget = Math.max(
+      0,
+      MAX_VIEWPORT_STAGGER_MS - Math.max(0, enterAnchorAt - now),
+    );
+    const enterFitsDefault =
+      enterIntervals * STAGGER_STEP_MS <= enterSpanBudget;
+
+    enteringNow.forEach((element, index) => {
+      const offset = enterFitsDefault
+        ? index * STAGGER_STEP_MS
+        : enterIntervals > 0
+          ? Math.round((index * enterSpanBudget) / enterIntervals)
+          : 0;
+      const startAt = enterAnchorAt + offset;
+      const duration = getRevealDurationMs(element);
+      element.style.setProperty(
+        "--scroll-reveal-delay",
+        `${(startAt - now) / 1000}s`,
+      );
+      element.dataset.scrollReveal = "entered";
+      entered.set(element, {
+        createdAt: now,
+        startAt,
+        endAt: startAt + duration,
+      });
+    });
   }
 
   elements.forEach((element) => {
@@ -156,12 +341,12 @@ export function initHomeShellScrollReveal() {
   const revealTarget = (target: Element) => {
     for (const element of elements) {
       if (element === target || element.contains(target)) {
-        reveal(element);
-        if (element.dataset.scrollReveal === "entered") {
-          element.dataset.scrollReveal = "visible";
-        }
+        revealVisible(element);
       }
     }
+  };
+  const revealAllVisible = () => {
+    [...pending, ...entered.keys()].forEach(revealVisible);
   };
   const revealHash = () => {
     if (!window.location.hash) return;
@@ -183,37 +368,96 @@ export function initHomeShellScrollReveal() {
     { signal },
   );
   window.addEventListener("hashchange", revealHash, { signal });
-  // The footer cannot reach the observer's inset viewport at the document end.
+  const supportsScrollEnd = "onscrollend" in window;
+  let resizeObserver: ResizeObserver | undefined;
+  if (typeof ResizeObserver === "function") {
+    resizeObserver = new ResizeObserver(() => {
+      cachedScrollHeight = document.documentElement.scrollHeight;
+    });
+    resizeObserver.observe(document.documentElement);
+  }
+
+  // Avoid per-frame full-page layout scans on gentle scrolling; run geometry
+  // checks only on fast scroll jumps, near document end, or once scroll ends.
+  const runScrollSync = (force: boolean) => {
+    if (!pending.size && !entered.size) return;
+
+    const scrollY = window.scrollY;
+    const viewportHeight = window.innerHeight;
+    const deltaY = scrollY - lastSyncedScrollY;
+    const nearBottom = scrollY + viewportHeight >= cachedScrollHeight - 64;
+    const jumpedFast = deltaY >= viewportHeight * FAST_SCROLL_CHECK_RATIO;
+
+    if (!force && !nearBottom && !jumpedFast) {
+      if (!supportsScrollEnd) {
+        clearSettleTimer();
+        settleTimer = setTimeout(() => {
+          settleTimer = undefined;
+          if (!signal.aborted) runScrollSync(true);
+        }, SCROLL_SETTLE_MS);
+      }
+      return;
+    }
+
+    clearSettleTimer();
+    lastSyncedScrollY = scrollY;
+    cachedScrollHeight = document.documentElement.scrollHeight;
+
+    const topInset = viewportHeight * OBSERVER_INSET_RATIO;
+    const atDocumentEnd = scrollY + viewportHeight >= cachedScrollHeight - 2;
+    const boundsByElement = new Map<HTMLElement, DOMRectReadOnly>();
+    const caughtTargets: HTMLElement[] = [];
+
+    for (const element of pending) {
+      if (element.dataset.friendFeedHidden === "true") continue;
+      const bounds = element.getBoundingClientRect();
+      boundsByElement.set(element, bounds);
+      if (atDocumentEnd) {
+        if (bounds.top < viewportHeight) {
+          caughtTargets.push(element);
+        }
+      } else if (bounds.bottom <= topInset) {
+        caughtTargets.push(element);
+      } else if (!reordered && bounds.top >= viewportHeight) {
+        break;
+      }
+    }
+
+    revealBatch(caughtTargets, boundsByElement);
+  };
+
   window.addEventListener(
     "scroll",
     () => {
-      if (frame || !pending.size) return;
+      if (frame || (!pending.size && !entered.size)) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
-        if (
-          window.scrollY + window.innerHeight <
-          document.documentElement.scrollHeight - 2
-        )
-          return;
-        revealBatch(
-          [...pending].filter(
-            (element) =>
-              element.getBoundingClientRect().top < window.innerHeight,
-          ),
-        );
+        runScrollSync(false);
       });
     },
     { passive: true, signal },
   );
+  if (supportsScrollEnd) {
+    window.addEventListener(
+      "scrollend",
+      () => {
+        runScrollSync(true);
+      },
+      { passive: true, signal },
+    );
+  }
   window.addEventListener(
-    "beforeprint",
-    () => pending.forEach((element) => reveal(element)),
-    { signal },
+    "resize",
+    () => {
+      cachedScrollHeight = document.documentElement.scrollHeight;
+    },
+    { passive: true, signal },
   );
+  window.addEventListener("beforeprint", revealAllVisible, { signal });
   motion.addEventListener(
     "change",
     () => {
-      if (motion.matches) pending.forEach((element) => reveal(element));
+      if (motion.matches) revealAllVisible();
     },
     { signal },
   );
@@ -222,7 +466,9 @@ export function initHomeShellScrollReveal() {
 
   browserWindow.__homeShellScrollRevealCleanup = () => {
     observer.disconnect();
+    resizeObserver?.disconnect();
     window.cancelAnimationFrame(frame);
+    clearSettleTimer();
     controller.abort();
     elements.forEach((element) => {
       delete element.dataset.scrollReveal;
@@ -235,6 +481,7 @@ export function initHomeShellScrollReveal() {
         });
     });
     pending.clear();
+    entered.clear();
     browserWindow.__homeShellScrollRevealCleanup = undefined;
   };
 }

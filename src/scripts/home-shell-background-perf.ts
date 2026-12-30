@@ -231,6 +231,8 @@ export const createScrollActivityTracker = (
   },
 ) => {
   const settleMs = options?.settleMs ?? 140;
+  const supportsScrollEnd =
+    typeof window !== "undefined" && "onscrollend" in window;
   let scrolling = false;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let rafId = 0;
@@ -248,15 +250,27 @@ export const createScrollActivityTracker = (
 
   signal.addEventListener("abort", clearTimers, { once: true });
 
+  if (supportsScrollEnd) {
+    window.addEventListener(
+      "scrollend",
+      () => {
+        scrolling = false;
+      },
+      { passive: true, signal },
+    );
+  }
+
   const onScroll = () => {
     scrolling = true;
-    if (settleTimer !== undefined) {
-      clearTimeout(settleTimer);
+    if (!supportsScrollEnd) {
+      if (settleTimer !== undefined) {
+        clearTimeout(settleTimer);
+      }
+      settleTimer = setTimeout(() => {
+        settleTimer = undefined;
+        scrolling = false;
+      }, settleMs);
     }
-    settleTimer = setTimeout(() => {
-      settleTimer = undefined;
-      scrolling = false;
-    }, settleMs);
 
     if (
       options?.onScrollTick &&

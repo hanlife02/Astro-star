@@ -16,9 +16,11 @@ export function initHomeShellDocumentProgress() {
 
   const controller = new AbortController();
   let animationFrame = 0;
+  let resizeObserver: ResizeObserver | undefined;
 
   const cleanup = () => {
     controller.abort();
+    resizeObserver?.disconnect();
     if (animationFrame) {
       window.cancelAnimationFrame(animationFrame);
     }
@@ -47,32 +49,44 @@ export function initHomeShellDocumentProgress() {
 
   let lastScrollY = window.scrollY;
   let scrollDirection: "down" | "up" = "down";
+  let lastProgress = -1;
+  let lastVisible: boolean | null = null;
+  let lastMode: "progress" | "top" | "" = "";
+  let lastAriaLabel = "";
+  let cachedViewportHeight = window.innerHeight;
+  let cachedPageHeight = 0;
+  let cachedContentTop = 0;
+  let cachedContentScrollRange = 0;
 
-  const getDocumentProgress = () => {
+  const refreshMetrics = () => {
     const scrollY = window.scrollY;
-    const viewportHeight = window.innerHeight;
-    const pageHeight = document.documentElement.scrollHeight;
-    const maxPageScroll = Math.max(0, pageHeight - viewportHeight);
+    cachedViewportHeight = window.innerHeight;
+    cachedPageHeight = document.documentElement.scrollHeight;
+    const contentRect = contentPage.getBoundingClientRect();
+    cachedContentTop = scrollY + contentRect.top;
+    cachedContentScrollRange = contentPage.offsetHeight - cachedViewportHeight;
+  };
+
+  const getDocumentProgress = (scrollY: number) => {
+    const maxPageScroll = Math.max(0, cachedPageHeight - cachedViewportHeight);
 
     if (maxPageScroll <= 0) return 100;
-    if (scrollY + viewportHeight >= pageHeight - 2) return 100;
+    if (scrollY + cachedViewportHeight >= cachedPageHeight - 2) return 100;
 
-    const contentRect = contentPage.getBoundingClientRect();
-    const contentTop = scrollY + contentRect.top;
-    const contentEndScrollY =
-      contentTop + contentPage.offsetHeight - viewportHeight;
-    const contentScrollRange = contentEndScrollY - contentTop;
-
-    if (contentScrollRange <= 0) {
+    if (cachedContentScrollRange <= 0) {
       return clampProgress(Math.round((scrollY / maxPageScroll) * 100));
     }
 
     return clampProgress(
-      Math.round(((scrollY - contentTop) / contentScrollRange) * 100),
+      Math.round(
+        ((scrollY - cachedContentTop) / cachedContentScrollRange) * 100,
+      ),
     );
   };
 
   const setMode = (mode: "progress" | "top") => {
+    if (mode === lastMode) return;
+    lastMode = mode;
     const showTopIcon = mode === "top";
     percent.hidden = showTopIcon;
     icon.hidden = !showTopIcon;
@@ -89,30 +103,48 @@ export function initHomeShellDocumentProgress() {
       lastScrollY = scrollY;
     }
 
-    const progress = getDocumentProgress();
-    percent.textContent = `${progress}%`;
-
     const shouldShowButton = scrollY > DOCUMENT_PROGRESS_MIN_SCROLL_PX;
-    button.hidden = !shouldShowButton;
+    if (shouldShowButton !== lastVisible) {
+      lastVisible = shouldShowButton;
+      button.hidden = !shouldShowButton;
+    }
 
     if (!shouldShowButton) {
       setMode("progress");
       return;
     }
 
+    const progress = getDocumentProgress(scrollY);
+    if (progress !== lastProgress) {
+      lastProgress = progress;
+      percent.textContent = `${progress}%`;
+    }
+
     setMode(scrollDirection === "up" ? "top" : "progress");
-    button.setAttribute(
-      "aria-label",
+    const nextAriaLabel =
       scrollDirection === "up"
         ? "Back to top"
-        : `Reading progress ${progress}%, back to top`,
-    );
+        : `Reading progress ${progress}%, back to top`;
+    if (nextAriaLabel !== lastAriaLabel) {
+      lastAriaLabel = nextAriaLabel;
+      button.setAttribute("aria-label", nextAriaLabel);
+    }
   };
 
   const scheduleSync = () => {
     if (animationFrame) return;
     animationFrame = window.requestAnimationFrame(syncProgressButton);
   };
+  const onLayoutChange = () => {
+    refreshMetrics();
+    scheduleSync();
+  };
+
+  if (typeof ResizeObserver === "function") {
+    resizeObserver = new ResizeObserver(onLayoutChange);
+    resizeObserver.observe(contentPage);
+    resizeObserver.observe(document.documentElement);
+  }
 
   button.addEventListener(
     "click",
@@ -128,9 +160,21 @@ export function initHomeShellDocumentProgress() {
     passive: true,
     signal: controller.signal,
   });
-  window.addEventListener("resize", scheduleSync, {
+  window.addEventListener("resize", onLayoutChange, {
+    passive: true,
     signal: controller.signal,
   });
+  window.addEventListener("load", onLayoutChange, {
+    once: true,
+    signal: controller.signal,
+  });
+  if ("onscrollend" in window) {
+    window.addEventListener("scrollend", onLayoutChange, {
+      passive: true,
+      signal: controller.signal,
+    });
+  }
 
+  refreshMetrics();
   syncProgressButton();
 }
